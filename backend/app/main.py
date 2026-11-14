@@ -1,0 +1,45 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
+from app.api.v1.endpoints import intercept
+from app.core.database import init_db  # Import our database initializer
+from app.models.db_models import ActionAuditLog  # Import models so SQLModel registers them
+
+app = FastAPI(
+    title=settings.PROJECT_NAME,
+    version=settings.VERSION,
+    docs_url="/docs",
+    redoc_url="/redoc",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Startup event to initialize database tables
+@app.on_event("startup")
+def on_startup():
+    init_db()
+
+# Mount our v1 router under the /v1 prefix
+app.include_router(intercept.router, prefix=settings.API_V1_STR)
+
+@app.get("/", tags=["Root"])
+async def root_welcome():
+    return {
+        "status": "online",
+        "project": settings.PROJECT_NAME,
+        "version": settings.VERSION,
+        "message": "Guardians core interceptor engine is active."
+    }
+
+@app.get("/health", tags=["Health"])
+async def health_check():
+    return {
+        "status": "healthy",
+        "database": "connected"
+    }

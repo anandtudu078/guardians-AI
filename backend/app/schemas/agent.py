@@ -1,0 +1,36 @@
+from pydantic import BaseModel, Field
+from typing import Dict, Any, Optional
+
+class AgentActionPayload(BaseModel):
+    """
+    Schema for validating incoming action payloads sent by an AI agent
+    before the Guardians gateway evaluates them against safety rules.
+    """
+    workflow_id: str = Field(
+        ...,
+        description="Unique identifier for the agent workflow or session executing the action."
+    )
+    proposed_action: str = Field(
+        ...,
+        description="The specific action type the agent wants to perform, e.g., 'issue_refund' or 'delete_user'."
+    )
+    parameters: Dict[str, Any] = Field(
+        ...,
+        description="The raw parameters/arguments required for the action (e.g., order_id, amount)."
+    )
+    agent_metadata: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Optional tracking or debugging metadata from the agent runtime."
+    )
+
+class InterceptResponse(BaseModel):
+    """
+    Schema for the response returned by our safety engine.
+    """
+    status: str = Field(..., description="Result status: 'auto_approved', 'paused_for_approval', or 'blocked'.")
+    risk_level: str = Field(..., description="Evaluated risk level: 'standard' or 'high'.")
+    reason: str = Field(..., description="Explanation of why the action was permitted, paused, or blocked.")
+    workflow_id: str
+    action: str
+    latency_ms: float = Field(..., description="Time taken by the gateway to evaluate the rule in milliseconds.")
+    execution: Optional[str] = Field(default=None, description="Details on state saving or execution routing.")
