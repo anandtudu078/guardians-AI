@@ -247,16 +247,14 @@ guardians/
 │   │   │       ├── integrations.py     # Connector CRUD + toggle
 │   │   │       ├── policies.py         # Read / update live security policies
 │   │   │       └── settings.py         # Workspace, region, retention
-│   │   ├── core/                       # Settings, SQLModel engine/session, Supabase client
+│   │   ├── core/                       # Settings, SQLModel engine/session, admin-key guard
 │   │   ├── models/db_models.py         # ActionAuditLog table
 │   │   ├── schemas/                    # Pydantic request/response contracts
 │   │   ├── services/
 │   │   │   ├── rule_engine.py          # Deterministic sanitizer + policy state
-│   │   │   ├── interceptor.py          # Earlier standalone engine (not mounted)
 │   │   │   ├── api_keys.json           # Hashed key store (runtime)
 │   │   │   ├── integrations_config.json
 │   │   │   └── settings_config.json
-│   │   └── routers/intercept.py        # Legacy router (not mounted by main.py)
 │   ├── demo_agent.py                   # Four-scenario end-to-end simulation client
 │   └── requirements.txt
 ├── frontend/
@@ -280,7 +278,7 @@ guardians/
 └── README.md
 ```
 
-> `backend/app/routers/intercept.py` and `backend/app/services/interceptor.py` are earlier implementations kept for reference. The live gateway is `app/api/v1/endpoints/intercept.py` wired through `app.main`.
+> The gateway is `app/api/v1/endpoints/intercept.py`, wired through `app.main`. Everything under `app/api/v1/` is live; the old standalone `interceptor` engine and the unmounted `routers/intercept.py` were removed because nothing imported them and they still carried the fabricated-latency floor.
 
 ---
 
