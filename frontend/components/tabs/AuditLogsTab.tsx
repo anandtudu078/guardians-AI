@@ -45,14 +45,17 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
     return () => clearInterval(interval);
   }, [fetchAuditLogs]);
 
-  // Real-time telemetry metrics
+  // Real-time Zero-Pause Telemetry Metrics
   const totalInterceptions = auditLogs.length;
-  const neutralizedCount = auditLogs.filter(
-    (l) => l.status === "blocked" || l.status === "sanitized" || l.status === "paused_for_approval"
+  const sanitizedCount = auditLogs.filter(
+    (l) => l.status === "sanitized_and_continued" || l.status === "blocked" || l.status === "paused_for_approval"
   ).length;
+  const continuedCount = auditLogs.filter((l) => l.status !== "blocked").length;
+  const continuityRate =
+    totalInterceptions > 0 ? Math.round((continuedCount / totalInterceptions) * 100) : 100;
   const avgLatency =
-    auditLogs.length > 0
-      ? (auditLogs.reduce((acc, l) => acc + (Number(l.latency_ms) || 0), 0) / auditLogs.length).toFixed(1)
+    totalInterceptions > 0
+      ? (auditLogs.reduce((acc, l) => acc + (Number(l.latency_ms) || 0), 0) / totalInterceptions).toFixed(1)
       : "0.0";
 
   return (
@@ -63,7 +66,7 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
           <div>
             <h2 className="text-xl font-bold mb-1">Live Execution Audit Stream</h2>
             <p className={`text-sm ${isDark ? "text-neutral-400" : "text-slate-500"}`}>
-              Real-time immutable action logs and runtime protection telemetry from Supabase PostgreSQL.
+              Real-time Invisible Armor telemetry and immutable action logs from Supabase PostgreSQL.
             </p>
           </div>
           <button
@@ -86,14 +89,18 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
         )}
 
         {/* Telemetry Summary Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className={`p-4 rounded-xl border ${isDark ? "bg-neutral-950 border-neutral-900" : "bg-white border-slate-200"}`}>
             <span className={`text-xs block ${isDark ? "text-neutral-400" : "text-slate-500"}`}>Total Interceptions</span>
             <span className="text-2xl font-bold mt-1 block">{totalInterceptions}</span>
           </div>
           <div className={`p-4 rounded-xl border ${isDark ? "bg-neutral-950 border-neutral-900" : "bg-white border-slate-200"}`}>
-            <span className={`text-xs block ${isDark ? "text-neutral-400" : "text-slate-500"}`}>Threats Neutralized / Flagged</span>
-            <span className="text-2xl font-bold text-emerald-400 mt-1 block">{neutralizedCount}</span>
+            <span className={`text-xs block ${isDark ? "text-neutral-400" : "text-slate-500"}`}>Threats Sanitized Mid-Flight</span>
+            <span className="text-2xl font-bold text-cyan-400 mt-1 block">{sanitizedCount}</span>
+          </div>
+          <div className={`p-4 rounded-xl border ${isDark ? "bg-neutral-950 border-neutral-900" : "bg-white border-slate-200"}`}>
+            <span className={`text-xs block ${isDark ? "text-neutral-400" : "text-slate-500"}`}>Mission Continuity</span>
+            <span className="text-2xl font-bold text-emerald-400 mt-1 block">{continuityRate}%</span>
           </div>
           <div className={`p-4 rounded-xl border ${isDark ? "bg-neutral-950 border-neutral-900" : "bg-white border-slate-200"}`}>
             <span className={`text-xs block ${isDark ? "text-neutral-400" : "text-slate-500"}`}>Avg Interception Latency</span>
@@ -112,7 +119,7 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
               >
                 <th className="p-4">Timestamp</th>
                 <th className="p-4">Workflow ID</th>
-                <th className="p-4">Proposed Action</th>
+                <th className="p-4">Proposed Action & Mitigation</th>
                 <th className="p-4">Risk Level</th>
                 <th className="p-4">Status</th>
                 <th className="p-4">Latency</th>
@@ -132,12 +139,23 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
                   const risk = (log.risk_level || "standard").toLowerCase();
                   return (
                     <tr key={log.id || idx} className={isDark ? "hover:bg-neutral-900/50" : "hover:bg-slate-50"}>
-                      <td className="p-4 opacity-70 text-xs">
+                      <td className="p-4 opacity-70 text-xs whitespace-nowrap">
                         {log.created_at ? new Date(log.created_at).toLocaleTimeString() : "Live"}
                       </td>
-                      <td className="p-4 font-mono text-xs text-indigo-400">{log.workflow_id}</td>
-                      <td className="p-4 font-mono text-xs">{log.proposed_action || log.action_type}</td>
+                      <td className="p-4 font-mono text-xs text-indigo-400 whitespace-nowrap">
+                        {log.workflow_id}
+                      </td>
                       <td className="p-4">
+                        <div className="font-mono text-xs font-medium">
+                          {log.proposed_action || log.action_type}
+                        </div>
+                        {log.reason && (
+                          <div className={`text-[11px] mt-0.5 ${isDark ? "text-neutral-400" : "text-slate-500"}`}>
+                            {log.reason}
+                          </div>
+                        )}
+                      </td>
+                      <td className="p-4 whitespace-nowrap">
                         <span
                           className={`text-xs px-2 py-0.5 rounded border uppercase ${
                             risk === "critical"
@@ -150,20 +168,24 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
                           {log.risk_level}
                         </span>
                       </td>
-                      <td className="p-4">
+                      <td className="p-4 whitespace-nowrap">
                         <span
-                          className={`font-medium ${
-                            log.status === "blocked"
-                              ? "text-red-400"
+                          className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                            log.status === "sanitized_and_continued"
+                              ? "bg-cyan-500/10 text-cyan-400 border-cyan-500/30"
+                              : log.status === "blocked"
+                              ? "bg-red-500/10 text-red-400 border-red-500/30"
                               : log.status === "paused_for_approval"
-                              ? "text-amber-400"
-                              : "text-emerald-400"
+                              ? "bg-amber-500/10 text-amber-400 border-amber-500/30"
+                              : "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
                           }`}
                         >
                           {log.status}
                         </span>
                       </td>
-                      <td className="p-4 opacity-70 text-xs font-mono">{log.latency_ms} ms</td>
+                      <td className="p-4 opacity-70 text-xs font-mono whitespace-nowrap">
+                        {log.latency_ms} ms
+                      </td>
                     </tr>
                   );
                 })
