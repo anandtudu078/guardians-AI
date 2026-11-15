@@ -29,7 +29,17 @@ app.add_middleware(
 # Startup event to initialize database tables
 @app.on_event("startup")
 def on_startup():
-    init_db()
+    try:
+        init_db()
+    except Exception as exc:
+        # Don't block the server from starting if the database is temporarily
+        # unreachable (e.g. misconfigured host/network on first deploy). /health
+        # will report unhealthy until connectivity is restored.
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "Database initialization failed at startup; continuing without it: %s", exc
+        )
 
 # Mount our v1 router cleanly ONCE under /v1/intercept
 app.include_router(intercept.router, prefix="/v1/intercept", tags=["Guardians Gateway"])
