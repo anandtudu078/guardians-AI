@@ -33,8 +33,8 @@ export default function Dashboard() {
     { id: 'webhook', name: 'Custom Generic Webhook', type: 'n8n / Make.com Node', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/' },
   ]);
 
-  const [nodes, setNodes, onNodesChange] = useNodesState([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   // Authentication Session Guard
   useEffect(() => {
@@ -197,7 +197,7 @@ export default function Dashboard() {
   };
 
   const onConnect = useCallback(
-    (params: Connection) => setEdges((eds: Edge[]) => addEdge({ ...params, animated: true }, eds)),
+    (params: Connection) => setEdges((eds) => addEdge({ ...params, animated: true }, eds)),
     [setEdges]
   );
 

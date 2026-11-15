@@ -33,7 +33,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setIntegrationsList(Array.isArray(data) ? data : []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load integrations:', err);
     }
   }, []);
@@ -53,8 +53,8 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       if (!res.ok) throw new Error(`Failed to toggle listener (HTTP ${res.status})`);
       const updated = await res.json();
       setIntegrationsList((prev) => prev.map((item) => (item.id === id ? updated : item)));
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unable to update listener state');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update listener state');
     }
   };
 
@@ -81,8 +81,8 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       setNewIntegrationType('Custom Tool Agent');
       setNewIntegrationEndpoint('http://127.0.0.1:8000/v1/intercept/');
       setShowAddIntegrationModal(false);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unable to save integration');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save integration');
     }
   };
 

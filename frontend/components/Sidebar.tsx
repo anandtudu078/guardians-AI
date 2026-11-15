@@ -1,5 +1,5 @@
 import React from 'react';
-import { LayoutDashboard, FileText, Lock, Cpu, Key, Settings, Server } from 'lucide-react';
+import { LayoutDashboard, FileText, Lock, Cpu, Key, Settings, Server, type LucideIcon } from 'lucide-react';
 
 type TabType = 'canvas' | 'audits' | 'policies' | 'integrations' | 'keys' | 'settings';
 
@@ -22,7 +22,7 @@ export default function Sidebar({ activeTab, setActiveTab, isDark }: SidebarProp
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
 
-  const renderButton = (item: { id: string; label: string; icon: any }) => {
+  const renderButton = (item: { id: string; label: string; icon: LucideIcon }) => {
     const Icon = item.icon;
     const isActive = activeTab === item.id;
     return (

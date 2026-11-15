@@ -48,8 +48,8 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
 
       setSettingsSaved(true);
       setTimeout(() => setSettingsSaved(false), 3000);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unable to reach Guardians Gateway');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Guardians Gateway');
     } finally {
       setSaving(false);
     }

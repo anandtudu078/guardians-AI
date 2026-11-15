@@ -59,8 +59,8 @@ export default function SecurityPoliciesTab({ isDark }: SecurityPoliciesTabProps
 
       setPolicySavedMsg(true);
       setTimeout(() => setPolicySavedMsg(false), 3000);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unable to reach Guardians Gateway');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Guardians Gateway');
     } finally {
       setSavingPolicy(false);
     }

@@ -9,7 +9,6 @@ import {
   ArrowRight,
   CheckCircle2,
   EyeOff,
-  DollarSign,
   Terminal,
   Activity,
   Key,
