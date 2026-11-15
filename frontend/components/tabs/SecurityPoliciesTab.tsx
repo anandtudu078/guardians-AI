@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { adminHeaders } from '@/utils/apiHeaders';
 
 interface SecurityPoliciesTabProps {
   isDark: boolean;
@@ -47,7 +48,7 @@ export default function SecurityPoliciesTab({ isDark }: SecurityPoliciesTabProps
     try {
       const res = await fetch('http://127.0.0.1:8000/v1/policies/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           prompt_injection_guard: promptInjectionGuard,
           destructive_blocker: destructiveBlocker,

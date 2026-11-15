@@ -161,9 +161,7 @@ class RuleEngine:
             except (ValueError, TypeError):
                 pass
 
-            latency = round((time.perf_counter() - start_time) * 1000, 2)
-            if latency < 1:
-                latency = 11.4
+            latency = round((time.perf_counter() - start_time) * 1000, 3)
 
             if mitigations:
                 unique_mitigations = list(dict.fromkeys(mitigations))
@@ -178,9 +176,7 @@ class RuleEngine:
                     "execution": "Threats neutralized mid-flight. Executing sanitized payload safely.",
                 }
 
-        latency = round((time.perf_counter() - start_time) * 1000, 2)
-        if latency < 1:
-            latency = 10.4
+        latency = round((time.perf_counter() - start_time) * 1000, 3)
 
         if mitigations:
             unique_mitigations = list(dict.fromkeys(mitigations))

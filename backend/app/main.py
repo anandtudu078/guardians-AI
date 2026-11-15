@@ -1,8 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from app.core.config import settings
 from app.api.v1.endpoints import intercept
-from app.core.database import init_db  # Import our database initializer
+from app.core.database import engine, init_db  # Import our database initializer
 from app.models.db_models import ActionAuditLog  # Import models so SQLModel registers them
 from app.api.v1 import policies, api_keys, integrations
 from app.api.v1 import settings as settings_router
@@ -47,7 +49,21 @@ async def root_welcome():
     }
 
 @app.get("/health", tags=["Health"])
-async def health_check():
+def health_check():
+    """Readiness probe: reports unhealthy instead of lying when Postgres is unreachable."""
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception as exc:
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "database": "unreachable",
+                "error": type(exc).__name__,
+            },
+        )
+
     return {
         "status": "healthy",
         "database": "connected"

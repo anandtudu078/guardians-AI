@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { adminHeaders } from '@/utils/apiHeaders';
 
 interface SettingsTabProps {
   isDark: boolean;
@@ -38,7 +39,7 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
     try {
       const res = await fetch('http://127.0.0.1:8000/v1/settings/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           org_name: orgName,
           cluster_region: clusterRegion,

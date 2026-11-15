@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import { adminHeaders } from "@/utils/apiHeaders";
 
 interface AuditLogsTabProps {
   isDark?: boolean;
@@ -14,7 +15,9 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
   const fetchAuditLogs = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch("http://127.0.0.1:8000/v1/intercept/audit-logs");
+      const res = await fetch("http://127.0.0.1:8000/v1/intercept/audit-logs", {
+        headers: adminHeaders(),
+      });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}: ${res.statusText}`);
       }

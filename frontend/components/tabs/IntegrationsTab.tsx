@@ -2,13 +2,24 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Check, Webhook, Power } from 'lucide-react';
+import { adminHeaders } from '@/utils/apiHeaders';
+
+export interface Integration {
+  id: string;
+  name: string;
+  type: string;
+  active: boolean;
+  endpoint: string;
+}
 
 interface IntegrationsTabProps {
   isDark: boolean;
+  /** Lets the dashboard canvas visualize the listeners this tab loads and toggles. */
+  onIntegrationsChange?: (integrations: Integration[]) => void;
 }
 
-export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
-  const [integrationsList, setIntegrationsList] = useState<any[]>([]);
+export default function IntegrationsTab({ isDark, onIntegrationsChange }: IntegrationsTabProps) {
+  const [integrationsList, setIntegrationsList] = useState<Integration[]>([]);
   const [copiedIntegrationId, setCopiedIntegrationId] = useState<string | null>(null);
   const [showAddIntegrationModal, setShowAddIntegrationModal] = useState(false);
   const [newIntegrationName, setNewIntegrationName] = useState('');
@@ -31,11 +42,16 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
     fetchIntegrations();
   }, [fetchIntegrations]);
 
+  useEffect(() => {
+    onIntegrationsChange?.(integrationsList);
+  }, [integrationsList, onIntegrationsChange]);
+
   const toggleIntegration = async (id: string) => {
     setErrorMsg('');
     try {
       const res = await fetch(`http://127.0.0.1:8000/v1/integrations/${id}/toggle`, {
         method: 'PATCH',
+        headers: adminHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to toggle listener (HTTP ${res.status})`);
       const updated = await res.json();
@@ -61,7 +77,7 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
     try {
       const res = await fetch('http://127.0.0.1:8000/v1/integrations/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(newRecord),
       });
       if (!res.ok) throw new Error(`Failed to save integration (HTTP ${res.status})`);

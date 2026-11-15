@@ -15,7 +15,7 @@ import Sidebar from '../components/Sidebar';
 import WorkflowCanvasTab from '../components/tabs/WorkflowCanvasTab';
 import AuditLogsTab from '../components/tabs/AuditLogsTab';
 import SecurityPoliciesTab from '../components/tabs/SecurityPoliciesTab';
-import IntegrationsTab from '../components/tabs/IntegrationsTab';
+import IntegrationsTab, { Integration } from '../components/tabs/IntegrationsTab';
 import ApiKeysTab from '../components/tabs/ApiKeysTab';
 import SettingsTab from '../components/tabs/SettingsTab';
 
@@ -26,7 +26,7 @@ export default function Dashboard() {
   const router = useRouter();
 
   // Lifted Integrations State
-  const [integrationsList, setIntegrationsList] = useState([
+  const [integrationsList, setIntegrationsList] = useState<Integration[]>([
     { id: 'shopify', name: 'Shopify Storefront', type: 'E-commerce Agent', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/shopify' },
     { id: 'gmail', name: 'Google Gmail', type: 'Communications Agent', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/gmail' },
     { id: 'whatsapp', name: 'WhatsApp Cloud API', type: 'Messaging Agent', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/whatsapp' },
@@ -197,7 +197,7 @@ export default function Dashboard() {
   };
 
   const onConnect = useCallback(
-    (params: Connection) => setEdges((eds) => addEdge({ ...params, animated: true }, eds)),
+    (params: Connection) => setEdges((eds: Edge[]) => addEdge({ ...params, animated: true }, eds)),
     [setEdges]
   );
 
@@ -244,8 +244,7 @@ export default function Dashboard() {
           {activeTab === 'integrations' && (
             <IntegrationsTab
               isDark={isDark}
-              integrationsList={integrationsList}
-              setIntegrationsList={setIntegrationsList}
+              onIntegrationsChange={setIntegrationsList}
             />
           )}
 

@@ -4,10 +4,16 @@ import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel
 
-router = APIRouter(prefix="/v1/keys", tags=["API Keys"])
+from app.core.security import require_admin_key
+
+router = APIRouter(
+    prefix="/v1/keys",
+    tags=["API Keys"],
+    dependencies=[Depends(require_admin_key)],
+)
 
 KEYS_FILE = Path(__file__).resolve().parent.parent.parent / "services" / "api_keys.json"
 

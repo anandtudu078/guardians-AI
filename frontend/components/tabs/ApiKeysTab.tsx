@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Trash2, Check, CheckCircle2 } from 'lucide-react';
+import { adminHeaders } from '@/utils/apiHeaders';
 
 interface ApiKeysTabProps {
   isDark: boolean;
@@ -18,7 +19,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
 
   const fetchApiKeys = useCallback(async () => {
     try {
-      const res = await fetch('http://127.0.0.1:8000/v1/keys/');
+      const res = await fetch('http://127.0.0.1:8000/v1/keys/', { headers: adminHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setApiKeys(Array.isArray(data) ? data : []);
@@ -40,7 +41,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
     try {
       const res = await fetch('http://127.0.0.1:8000/v1/keys/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ name: newKeyNameInput.trim() }),
       });
 
@@ -62,6 +63,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
     try {
       const res = await fetch(`http://127.0.0.1:8000/v1/keys/${id}`, {
         method: 'DELETE',
+        headers: adminHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to revoke key (HTTP ${res.status})`);
       setApiKeys((prev) => prev.filter((k) => k.id !== id));
