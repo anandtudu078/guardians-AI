@@ -3,12 +3,22 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Check, Webhook, Power } from 'lucide-react';
 
-interface IntegrationsTabProps {
-  isDark: boolean;
+export interface Integration {
+  id: string;
+  name: string;
+  type: string;
+  active: boolean;
+  endpoint: string;
 }
 
-export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
-  const [integrationsList, setIntegrationsList] = useState<any[]>([]);
+interface IntegrationsTabProps {
+  isDark: boolean;
+  /** Lets the dashboard canvas visualize the listeners this tab loads and toggles. */
+  onIntegrationsChange?: (integrations: Integration[]) => void;
+}
+
+export default function IntegrationsTab({ isDark, onIntegrationsChange }: IntegrationsTabProps) {
+  const [integrationsList, setIntegrationsList] = useState<Integration[]>([]);
   const [copiedIntegrationId, setCopiedIntegrationId] = useState<string | null>(null);
   const [showAddIntegrationModal, setShowAddIntegrationModal] = useState(false);
   const [newIntegrationName, setNewIntegrationName] = useState('');
@@ -30,6 +40,10 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
   useEffect(() => {
     fetchIntegrations();
   }, [fetchIntegrations]);
+
+  useEffect(() => {
+    onIntegrationsChange?.(integrationsList);
+  }, [integrationsList, onIntegrationsChange]);
 
   const toggleIntegration = async (id: string) => {
     setErrorMsg('');
