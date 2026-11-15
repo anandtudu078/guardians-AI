@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { adminHeaders } from '@/utils/apiHeaders';
+import { guardiansFetch, guardiansSend } from '@/utils/guardiansApi';
 
 interface SettingsTabProps {
   isDark: boolean;
@@ -17,7 +17,7 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    fetch('http://127.0.0.1:8000/v1/settings/')
+    guardiansFetch('/v1/settings')
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
@@ -37,15 +37,11 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
     setSaving(true);
     setErrorMsg('');
     try {
-      const res = await fetch('http://127.0.0.1:8000/v1/settings/', {
-        method: 'POST',
-        headers: adminHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          org_name: orgName,
-          cluster_region: clusterRegion,
-          webhook_url: webhookUrl,
-          retention_days: retentionDays,
-        }),
+      const res = await guardiansSend('/v1/settings', 'POST', {
+        org_name: orgName,
+        cluster_region: clusterRegion,
+        webhook_url: webhookUrl,
+        retention_days: retentionDays,
       });
 
       if (!res.ok) throw new Error(`Failed to save settings (HTTP ${res.status})`);

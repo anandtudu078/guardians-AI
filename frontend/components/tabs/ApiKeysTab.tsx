@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Trash2, Check, CheckCircle2 } from 'lucide-react';
-import { adminHeaders } from '@/utils/apiHeaders';
+import { guardiansFetch, guardiansSend } from '@/utils/guardiansApi';
 
 interface ApiKeysTabProps {
   isDark: boolean;
@@ -19,7 +19,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
 
   const fetchApiKeys = useCallback(async () => {
     try {
-      const res = await fetch('http://127.0.0.1:8000/v1/keys/', { headers: adminHeaders() });
+      const res = await guardiansFetch('/v1/keys');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setApiKeys(Array.isArray(data) ? data : []);
@@ -39,11 +39,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await fetch('http://127.0.0.1:8000/v1/keys/', {
-        method: 'POST',
-        headers: adminHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ name: newKeyNameInput.trim() }),
-      });
+      const res = await guardiansSend('/v1/keys', 'POST', { name: newKeyNameInput.trim() });
 
       if (!res.ok) throw new Error(`Failed to generate key (HTTP ${res.status})`);
       const created = await res.json();
@@ -61,10 +57,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
 
   const handleDeleteApiKey = async (id: string) => {
     try {
-      const res = await fetch(`http://127.0.0.1:8000/v1/keys/${id}`, {
-        method: 'DELETE',
-        headers: adminHeaders(),
-      });
+      const res = await guardiansSend(`/v1/keys/${id}`, 'DELETE');
       if (!res.ok) throw new Error(`Failed to revoke key (HTTP ${res.status})`);
       setApiKeys((prev) => prev.filter((k) => k.id !== id));
     } catch (err: any) {
