@@ -7,6 +7,7 @@ from app.services.rule_engine import rule_engine
 from app.core.database import get_session
 from app.models.db_models import ActionAuditLog
 from app.api.v1.api_keys import verify_api_key
+from app.core.security import require_admin_key
 
 router = APIRouter(tags=["Guardians Gateway"])
 
@@ -84,14 +85,21 @@ async def intercept_agent_action(
         )
 
 
-@router.get("/audit-logs", response_model=List[ActionAuditLog], status_code=status.HTTP_200_OK)
+@router.get(
+    "/audit-logs",
+    response_model=List[ActionAuditLog],
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_admin_key)],
+)
 async def get_audit_logs(
     limit: int = 20,
     db: Session = Depends(get_session),
-    x_api_key: Optional[str] = Header(None, alias="x-api-key")
 ):
     """
     Retrieve recent immutable audit logs for the Next.js frontend dashboard.
+
+    Audit rows carry workflow IDs and customer order references, so they sit
+    behind the same admin key as the rest of the control plane.
     """
     try:
         statement = select(ActionAuditLog).order_by(ActionAuditLog.id.desc()).limit(limit)

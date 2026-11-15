@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 from typing import List
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+
+from app.core.security import require_admin_key
 
 router = APIRouter(prefix="/v1/integrations", tags=["Integrations"])
 
@@ -68,7 +70,7 @@ async def list_integrations():
     return _load_integrations()
 
 
-@router.post("/")
+@router.post("/", dependencies=[Depends(require_admin_key)])
 async def add_integration(payload: IntegrationCreate):
     items = _load_integrations()
     new_item = payload.model_dump()
@@ -79,7 +81,7 @@ async def add_integration(payload: IntegrationCreate):
     return new_item
 
 
-@router.patch("/{integration_id}/toggle")
+@router.patch("/{integration_id}/toggle", dependencies=[Depends(require_admin_key)])
 async def toggle_integration(integration_id: str):
     items = _load_integrations()
     updated_item = None

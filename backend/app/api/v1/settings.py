@@ -1,7 +1,9 @@
 import json
 from pathlib import Path
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+
+from app.core.security import require_admin_key
 
 router = APIRouter(prefix="/v1/settings", tags=["Settings"])
 
@@ -42,7 +44,7 @@ async def get_settings():
     return _load_settings()
 
 
-@router.post("/")
+@router.post("/", dependencies=[Depends(require_admin_key)])
 async def update_settings(payload: SettingsUpdateRequest):
     updated = payload.model_dump()
     _save_settings(updated)

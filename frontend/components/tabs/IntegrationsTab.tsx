@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Check, Webhook, Power } from 'lucide-react';
+import { adminHeaders } from '@/utils/apiHeaders';
 
 export interface Integration {
   id: string;
@@ -50,6 +51,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
     try {
       const res = await fetch(`http://127.0.0.1:8000/v1/integrations/${id}/toggle`, {
         method: 'PATCH',
+        headers: adminHeaders(),
       });
       if (!res.ok) throw new Error(`Failed to toggle listener (HTTP ${res.status})`);
       const updated = await res.json();
@@ -75,7 +77,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
     try {
       const res = await fetch('http://127.0.0.1:8000/v1/integrations/', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(newRecord),
       });
       if (!res.ok) throw new Error(`Failed to save integration (HTTP ${res.status})`);
