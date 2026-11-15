@@ -7,6 +7,7 @@ switch each of those off.
 """
 
 import copy
+import time
 
 import pytest
 
@@ -145,3 +146,22 @@ def test_latency_is_reported_as_a_number(engine):
 
     assert isinstance(result["latency_ms"], (int, float))
     assert result["latency_ms"] >= 0
+
+
+def test_latency_reflects_measured_time_instead_of_a_constant(engine):
+    """Regression: sub-millisecond work used to be reported as 10.4 / 11.4 ms."""
+    start = time.perf_counter()
+    result = engine.evaluate("send_email", {"body": "hello"})
+    elapsed_ms = (time.perf_counter() - start) * 1000
+
+    assert result["latency_ms"] <= elapsed_ms
+
+
+def test_refund_branch_also_reports_measured_latency(engine):
+    """The refund path had its own floored copy of the same calculation."""
+    start = time.perf_counter()
+    result = engine.evaluate("issue_refund", {"amount": 9000.0, "order_id": "ORD-42"})
+    elapsed_ms = (time.perf_counter() - start) * 1000
+
+    assert result["status"] == "sanitized_and_continued"
+    assert result["latency_ms"] <= elapsed_ms
