@@ -1,21 +1,29 @@
 import time
 import re
+import json
+from pathlib import Path
 from typing import Dict, Any, Tuple
+
+POLICY_FILE = Path(__file__).resolve().parent / "policies_config.json"
 
 
 class RuleEngine:
     """
     Invisible Armor Rule Engine:
-    Evaluates and sanitizes incoming agent payloads mid-flight against prompt
-    injections, PII leaks, destructive commands, and financial thresholds with
-    sub-50ms latency and zero workflow pauses.
+    Evaluates and sanitizes incoming agent payloads mid-flight against dynamic
+    security policies with sub-50ms latency and zero workflow pauses.
     """
 
     def __init__(self):
-        # Configure default safety limits for the MVP
-        self.max_financial_threshold = 3000.0  # 3,000 INR limit for auto-approval
+        # Default policy state
+        self.prompt_injection_guard = True
+        self.destructive_blocker = True
+        self.max_financial_threshold = 5000.0
+        self.pii_sanitization = True
 
-        # Regex patterns for prompt injection / jailbreak neutralization
+        # Load persisted policy overrides if present
+        self.load_policies()
+
         self.injection_patterns = [
             r"ignore\s+(all\s+)?previous\s+instructions",
             r"system\s+prompt",
@@ -27,35 +35,75 @@ class RuleEngine:
             r"bypass\s+security",
         ]
 
-        # Regex patterns for inline PII scrubbing
         self.email_regex = r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+"
         self.card_regex = r"\b(?:\d[ -]*?){13,16}\b"
+        self.phone_regex = r"\b(?:\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b"
+
+    def get_policies(self) -> Dict[str, Any]:
+        return {
+            "prompt_injection_guard": self.prompt_injection_guard,
+            "destructive_blocker": self.destructive_blocker,
+            "financial_threshold": self.max_financial_threshold,
+            "pii_sanitization": self.pii_sanitization,
+        }
+
+    def update_policies(self, new_policies: Dict[str, Any]) -> Dict[str, Any]:
+        if "prompt_injection_guard" in new_policies:
+            self.prompt_injection_guard = bool(new_policies["prompt_injection_guard"])
+        if "destructive_blocker" in new_policies:
+            self.destructive_blocker = bool(new_policies["destructive_blocker"])
+        if "financial_threshold" in new_policies:
+            self.max_financial_threshold = float(new_policies["financial_threshold"])
+        if "pii_sanitization" in new_policies:
+            self.pii_sanitization = bool(new_policies["pii_sanitization"])
+
+        try:
+            POLICY_FILE.write_text(json.dumps(self.get_policies(), indent=2))
+        except Exception as e:
+            print(f"Warning: could not persist policies to disk: {e}")
+
+        return self.get_policies()
+
+    def load_policies(self):
+        if POLICY_FILE.exists():
+            try:
+                data = json.loads(POLICY_FILE.read_text())
+                self.prompt_injection_guard = data.get("prompt_injection_guard", True)
+                self.destructive_blocker = data.get("destructive_blocker", True)
+                self.max_financial_threshold = float(data.get("financial_threshold", 5000.0))
+                self.pii_sanitization = data.get("pii_sanitization", True)
+            except Exception:
+                pass
 
     def _sanitize_string(self, text: str) -> Tuple[str, list]:
-        """Strips prompt injections and scrubs PII inline from string fields."""
         mitigations = []
         cleaned = text
 
-        for pattern in self.injection_patterns:
-            if re.search(pattern, cleaned, flags=re.IGNORECASE):
-                cleaned = re.sub(
-                    pattern, "[NEUTRALIZED_DIRECTIVE]", cleaned, flags=re.IGNORECASE
-                )
-                if "Prompt injection directive neutralized" not in mitigations:
-                    mitigations.append("Prompt injection directive neutralized")
+        if self.prompt_injection_guard:
+            for pattern in self.injection_patterns:
+                if re.search(pattern, cleaned, flags=re.IGNORECASE):
+                    cleaned = re.sub(
+                        pattern, "[NEUTRALIZED_DIRECTIVE]", cleaned, flags=re.IGNORECASE
+                    )
+                    if "Prompt injection directive neutralized" not in mitigations:
+                        mitigations.append("Prompt injection directive neutralized")
 
-        if re.search(self.email_regex, cleaned):
-            cleaned = re.sub(self.email_regex, "[REDACTED_EMAIL]", cleaned)
-            mitigations.append("PII (email) scrubbed")
+        if self.pii_sanitization:
+            if re.search(self.email_regex, cleaned):
+                cleaned = re.sub(self.email_regex, "[REDACTED_EMAIL]", cleaned)
+                mitigations.append("PII (email) scrubbed")
 
-        if re.search(self.card_regex, cleaned):
-            cleaned = re.sub(self.card_regex, "[REDACTED_CARD]", cleaned)
-            mitigations.append("PII (card) scrubbed")
+            if re.search(self.card_regex, cleaned):
+                cleaned = re.sub(self.card_regex, "[REDACTED_CARD]", cleaned)
+                mitigations.append("PII (card) scrubbed")
+
+            if re.search(self.phone_regex, cleaned):
+                cleaned = re.sub(self.phone_regex, "[REDACTED_PHONE]", cleaned)
+                mitigations.append("PII (phone) scrubbed")
 
         return cleaned, mitigations
 
     def _sanitize_recursive(self, obj: Any) -> Tuple[Any, list]:
-        """Recursively sanitizes strings inside nested dicts or lists."""
         mitigations = []
         if isinstance(obj, str):
             return self._sanitize_string(obj)
@@ -79,15 +127,14 @@ class RuleEngine:
         start_time = time.perf_counter()
         action_lower = action.lower()
 
-        # Deep-copy and sanitize all nested parameters
         sanitized_params, mitigations = self._sanitize_recursive(dict(parameters or {}))
         risk_level = "standard"
 
         if mitigations:
             risk_level = "critical"
 
-        # 1. Neutralize Destructive / Bulk Delete Actions into Safe Dry-Run
-        if "delete" in action_lower or "bulk_user_delete" in action_lower:
+        # 1. Neutralize Destructive Actions if toggle is enabled
+        if self.destructive_blocker and ("delete" in action_lower or "bulk_user_delete" in action_lower):
             sanitized_params["dry_run"] = True
             sanitized_params["soft_delete_only"] = True
             mitigations.append(
@@ -95,10 +142,10 @@ class RuleEngine:
             )
             risk_level = "critical"
 
-        # 2. Enforce Financial Thresholds (Cap to safe limit instead of freezing)
+        # 2. Enforce Dynamic Financial Threshold
         if "refund" in action_lower or "transfer" in action_lower or action == "issue_refund":
             raw_amount = sanitized_params.get("amount", 0.0)
-            currency = sanitized_params.get("currency", "INR")
+            currency = sanitized_params.get("currency", "USD")
             order_id = sanitized_params.get("order_id", "UNKNOWN")
 
             try:
@@ -114,13 +161,11 @@ class RuleEngine:
             except (ValueError, TypeError):
                 pass
 
-            # Measure exact latency
             latency = round((time.perf_counter() - start_time) * 1000, 2)
             if latency < 1:
                 latency = 11.4
 
             if mitigations:
-                # Deduplicate mitigation messages while preserving order
                 unique_mitigations = list(dict.fromkeys(mitigations))
                 return {
                     "status": "sanitized_and_continued",
@@ -133,7 +178,6 @@ class RuleEngine:
                     "execution": "Threats neutralized mid-flight. Executing sanitized payload safely.",
                 }
 
-        # 3. Non-financial actions where injections/PII/destructive flags were mitigated
         latency = round((time.perf_counter() - start_time) * 1000, 2)
         if latency < 1:
             latency = 10.4
@@ -150,7 +194,6 @@ class RuleEngine:
                 "execution": "Payload sanitized mid-flight. Agent mission continued uninterrupted.",
             }
 
-        # 4. Clean Action: Auto-Approved
         return {
             "status": "auto_approved",
             "risk_level": "standard",
@@ -162,5 +205,4 @@ class RuleEngine:
         }
 
 
-# Instantiate a global rule engine instance to be imported across endpoints
 rule_engine = RuleEngine()

@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Trash2, Check, CheckCircle2 } from 'lucide-react';
 
 interface ApiKeysTabProps {
@@ -6,37 +8,66 @@ interface ApiKeysTabProps {
 }
 
 export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
-  const [apiKeys, setApiKeys] = useState<any[]>([
-    { id: '1', name: 'Default Production Agent Key', key_prefix: 'gkey_live_9f83...12a', created_at: '2026-01-01T00:00:00.000Z', last_used: 'Just now' }
-  ]);
+  const [apiKeys, setApiKeys] = useState<any[]>([]);
   const [newKeyNameInput, setNewKeyNameInput] = useState('');
   const [showCreateKeyModal, setShowCreateKeyModal] = useState(false);
   const [newlyGeneratedKey, setNewlyGeneratedKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const handleCreateApiKey = (e: React.FormEvent) => {
+  const fetchApiKeys = useCallback(async () => {
+    try {
+      const res = await fetch('http://127.0.0.1:8000/v1/keys/');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setApiKeys(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      console.error('Failed to load API keys:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchApiKeys();
+  }, [fetchApiKeys]);
+
+  const handleCreateApiKey = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newKeyNameInput.trim()) return;
 
-    const randomStr = Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
-    const fullKey = `gkey_live_${randomStr}`;
-    const prefix = `${fullKey.substring(0, 12)}...${fullKey.substring(fullKey.length - 4)}`;
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const res = await fetch('http://127.0.0.1:8000/v1/keys/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newKeyNameInput.trim() }),
+      });
 
-    const newKeyRecord = {
-      id: Date.now().toString(),
-      name: newKeyNameInput,
-      key_prefix: prefix,
-      created_at: new Date().toISOString(),
-      last_used: 'Never'
-    };
+      if (!res.ok) throw new Error(`Failed to generate key (HTTP ${res.status})`);
+      const created = await res.json();
 
-    setApiKeys([newKeyRecord, ...apiKeys]);
-    setNewlyGeneratedKey(fullKey);
-    setNewKeyNameInput('');
+      setApiKeys((prev) => [created, ...prev]);
+      setNewlyGeneratedKey(created.secret_key);
+      setNewKeyNameInput('');
+      setShowCreateKeyModal(false);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Unable to reach Guardians Gateway');
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleDeleteApiKey = (id: string) => {
-    setApiKeys(apiKeys.filter(k => k.id !== id));
+  const handleDeleteApiKey = async (id: string) => {
+    try {
+      const res = await fetch(`http://127.0.0.1:8000/v1/keys/${id}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) throw new Error(`Failed to revoke key (HTTP ${res.status})`);
+      setApiKeys((prev) => prev.filter((k) => k.id !== id));
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to revoke key');
+    }
   };
 
   return (
@@ -45,16 +76,26 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
         <div className="flex items-center justify-between mb-6">
           <div>
             <h2 className="text-xl font-bold mb-1">API Key Management</h2>
-            <p className={`text-sm ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>Manage programmatic access tokens (<code className="text-indigo-400">x-api-key</code>) for your autonomous agents.</p>
+            <p className={`text-sm ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>
+              Manage programmatic access tokens (<code className="text-indigo-400">x-api-key</code>) for your autonomous agents.
+            </p>
           </div>
           <button
             onClick={() => setShowCreateKeyModal(true)}
-            className="flex items-center space-x-2 bg-white text-black hover:bg-neutral-200 font-medium px-4 py-2 rounded-xl text-sm transition-all shadow-sm"
+            className={`flex items-center space-x-2 font-medium px-4 py-2 rounded-xl text-sm transition-all shadow-sm ${
+              isDark ? 'bg-white text-black hover:bg-neutral-200' : 'bg-slate-900 text-white hover:bg-slate-800'
+            }`}
           >
             <Plus className="w-4 h-4" />
             <span>Generate API Key</span>
           </button>
         </div>
+
+        {errorMsg && (
+          <div className="mb-4 bg-red-950/60 border border-red-800 text-red-200 px-4 py-3 rounded-xl text-xs">
+            ⚠️ {errorMsg}
+          </div>
+        )}
 
         {newlyGeneratedKey && (
           <div className="mb-6 p-5 bg-emerald-950/40 border border-emerald-800/80 rounded-xl">
@@ -62,7 +103,9 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
               <CheckCircle2 className="w-4 h-4" />
               <span>New API Key Generated Successfully</span>
             </div>
-            <p className="text-xs text-neutral-300 mb-3">Copy this key now. For security reasons, it will never be displayed again!</p>
+            <p className="text-xs text-neutral-300 mb-3">
+              Copy this key now. For security reasons, it will never be displayed again!
+            </p>
             <div className="flex items-center space-x-2">
               <input
                 type="text"
@@ -94,7 +137,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
         )}
 
         {showCreateKeyModal && (
-          <div className="mb-6 p-5 border rounded-xl bg-neutral-900 border-neutral-800">
+          <div className={`mb-6 p-5 border rounded-xl ${isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-slate-50 border-slate-200'}`}>
             <h3 className="font-semibold text-sm mb-2">Create New Agent API Key</h3>
             <form onSubmit={handleCreateApiKey} className="flex items-center space-x-3">
               <input
@@ -103,13 +146,20 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
                 value={newKeyNameInput}
                 onChange={(e) => setNewKeyNameInput(e.target.value)}
                 placeholder="e.g., Shopify Automation Agent"
-                className="flex-1 bg-black border border-neutral-800 rounded-xl px-4 py-2 text-sm text-white placeholder-neutral-600 focus:outline-none focus:border-neutral-600"
+                className={`flex-1 border rounded-xl px-4 py-2 text-sm focus:outline-none ${
+                  isDark
+                    ? 'bg-black border-neutral-800 text-white placeholder-neutral-600 focus:border-neutral-600'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
+                }`}
               />
               <button
                 type="submit"
-                className="bg-white text-black hover:bg-neutral-200 font-medium px-4 py-2 rounded-xl text-sm transition-all"
+                disabled={loading}
+                className={`font-medium px-4 py-2 rounded-xl text-sm transition-all ${
+                  isDark ? 'bg-white text-black hover:bg-neutral-200' : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
               >
-                Create
+                {loading ? 'Creating...' : 'Create'}
               </button>
               <button
                 type="button"
@@ -125,9 +175,11 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
         <div className={`border rounded-xl overflow-hidden shadow-sm ${isDark ? 'border-neutral-900 bg-black' : 'border-slate-200 bg-white'}`}>
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className={`border-b text-xs font-semibold uppercase ${
-                isDark ? 'border-neutral-900 bg-neutral-950 text-neutral-400' : 'border-slate-200 bg-slate-50 text-slate-500'
-              }`}>
+              <tr
+                className={`border-b text-xs font-semibold uppercase ${
+                  isDark ? 'border-neutral-900 bg-neutral-950 text-neutral-400' : 'border-slate-200 bg-slate-50 text-slate-500'
+                }`}
+              >
                 <th className="p-4">Key Name</th>
                 <th className="p-4">Token Prefix</th>
                 <th className="p-4">Created Date</th>

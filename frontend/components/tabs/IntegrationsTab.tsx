@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Check, Webhook, Power } from 'lucide-react';
 
 interface IntegrationsTabProps {
@@ -6,39 +8,73 @@ interface IntegrationsTabProps {
 }
 
 export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
-  const [integrationsList, setIntegrationsList] = useState([
-    { id: 'shopify', name: 'Shopify Storefront', type: 'E-commerce Agent', active: true, endpoint: 'https://api.guardians.ai/v1/intercept/shopify' },
-    { id: 'gmail', name: 'Google Gmail', type: 'Communications Agent', active: true, endpoint: 'https://api.guardians.ai/v1/intercept/gmail' },
-    { id: 'whatsapp', name: 'WhatsApp Cloud API', type: 'Messaging Agent', active: true, endpoint: 'https://api.guardians.ai/v1/intercept/whatsapp' },
-    { id: 'webhook', name: 'Custom Generic Webhook', type: 'n8n / Make.com Node', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/' },
-  ]);
+  const [integrationsList, setIntegrationsList] = useState<any[]>([]);
   const [copiedIntegrationId, setCopiedIntegrationId] = useState<string | null>(null);
   const [showAddIntegrationModal, setShowAddIntegrationModal] = useState(false);
   const [newIntegrationName, setNewIntegrationName] = useState('');
   const [newIntegrationType, setNewIntegrationType] = useState('Custom Tool Agent');
-  const [newIntegrationEndpoint, setNewIntegrationEndpoint] = useState('https://api.guardians.ai/v1/intercept/');
+  const [newIntegrationEndpoint, setNewIntegrationEndpoint] = useState('http://127.0.0.1:8000/v1/intercept/');
+  const [errorMsg, setErrorMsg] = useState('');
 
-  const toggleIntegration = (id: string) => {
-    setIntegrationsList(integrationsList.map(item => item.id === id ? { ...item, active: !item.active } : item));
+  const fetchIntegrations = useCallback(async () => {
+    try {
+      const res = await fetch('http://127.0.0.1:8000/v1/integrations/');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setIntegrationsList(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      console.error('Failed to load integrations:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchIntegrations();
+  }, [fetchIntegrations]);
+
+  const toggleIntegration = async (id: string) => {
+    setErrorMsg('');
+    try {
+      const res = await fetch(`http://127.0.0.1:8000/v1/integrations/${id}/toggle`, {
+        method: 'PATCH',
+      });
+      if (!res.ok) throw new Error(`Failed to toggle listener (HTTP ${res.status})`);
+      const updated = await res.json();
+      setIntegrationsList((prev) => prev.map((item) => (item.id === id ? updated : item)));
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Unable to update listener state');
+    }
   };
 
-  const handleAddIntegration = (e: React.FormEvent) => {
+  const handleAddIntegration = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newIntegrationName.trim()) return;
 
+    setErrorMsg('');
     const newRecord = {
-      id: newIntegrationName.toLowerCase().replace(/\s+/g, '-'),
-      name: newIntegrationName,
-      type: newIntegrationType,
+      id: `${newIntegrationName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Date.now().toString().slice(-4)}`,
+      name: newIntegrationName.trim(),
+      type: newIntegrationType.trim() || 'Custom Tool Agent',
       active: true,
-      endpoint: newIntegrationEndpoint || 'https://api.guardians.ai/v1/intercept/'
+      endpoint: newIntegrationEndpoint.trim() || 'http://127.0.0.1:8000/v1/intercept/',
     };
 
-    setIntegrationsList([newRecord, ...integrationsList]);
-    setNewIntegrationName('');
-    setNewIntegrationType('Custom Tool Agent');
-    setNewIntegrationEndpoint('https://api.guardians.ai/v1/intercept/');
-    setShowAddIntegrationModal(false);
+    try {
+      const res = await fetch('http://127.0.0.1:8000/v1/integrations/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newRecord),
+      });
+      if (!res.ok) throw new Error(`Failed to save integration (HTTP ${res.status})`);
+      const saved = await res.json();
+
+      setIntegrationsList((prev) => [saved, ...prev]);
+      setNewIntegrationName('');
+      setNewIntegrationType('Custom Tool Agent');
+      setNewIntegrationEndpoint('http://127.0.0.1:8000/v1/intercept/');
+      setShowAddIntegrationModal(false);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Unable to save integration');
+    }
   };
 
   return (
@@ -47,19 +83,29 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
         <div className="flex items-center justify-between mb-6">
           <div>
             <h2 className="text-xl font-bold mb-1">Agent Integrations & Connectors</h2>
-            <p className={`text-sm ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>Manage platform endpoints connected to your Guardians AI safety middleware.</p>
+            <p className={`text-sm ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>
+              Manage platform endpoints connected to your Guardians AI Invisible Armor middleware.
+            </p>
           </div>
           <button
             onClick={() => setShowAddIntegrationModal(true)}
-            className="flex items-center space-x-2 bg-white text-black hover:bg-neutral-200 font-medium px-4 py-2 rounded-xl text-sm transition-all shadow-sm"
+            className={`flex items-center space-x-2 font-medium px-4 py-2 rounded-xl text-sm transition-all shadow-sm ${
+              isDark ? 'bg-white text-black hover:bg-neutral-200' : 'bg-slate-900 text-white hover:bg-slate-800'
+            }`}
           >
             <Plus className="w-4 h-4" />
             <span>Add Integration</span>
           </button>
         </div>
 
+        {errorMsg && (
+          <div className="mb-4 bg-red-950/60 border border-red-800 text-red-200 px-4 py-3 rounded-xl text-xs">
+            ⚠️ {errorMsg}
+          </div>
+        )}
+
         {showAddIntegrationModal && (
-          <div className="mb-6 p-6 border rounded-xl bg-neutral-900 border-neutral-800">
+          <div className={`mb-6 p-6 border rounded-xl ${isDark ? 'bg-neutral-900 border-neutral-800' : 'bg-slate-50 border-slate-200'}`}>
             <h3 className="font-semibold text-sm mb-3">Add Custom Tool / Integration</h3>
             <form onSubmit={handleAddIntegration} className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -71,7 +117,11 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                     value={newIntegrationName}
                     onChange={(e) => setNewIntegrationName(e.target.value)}
                     placeholder="e.g., Salesforce CRM Agent"
-                    className="w-full bg-black border border-neutral-800 rounded-xl px-4 py-2 text-sm text-white placeholder-neutral-600 focus:outline-none focus:border-neutral-600"
+                    className={`w-full border rounded-xl px-4 py-2 text-sm focus:outline-none ${
+                      isDark
+                        ? 'bg-black border-neutral-800 text-white placeholder-neutral-600 focus:border-neutral-600'
+                        : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
+                    }`}
                   />
                 </div>
                 <div>
@@ -82,7 +132,11 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                     value={newIntegrationType}
                     onChange={(e) => setNewIntegrationType(e.target.value)}
                     placeholder="e.g., CRM Automation Agent"
-                    className="w-full bg-black border border-neutral-800 rounded-xl px-4 py-2 text-sm text-white placeholder-neutral-600 focus:outline-none focus:border-neutral-600"
+                    className={`w-full border rounded-xl px-4 py-2 text-sm focus:outline-none ${
+                      isDark
+                        ? 'bg-black border-neutral-800 text-white placeholder-neutral-600 focus:border-neutral-600'
+                        : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
+                    }`}
                   />
                 </div>
               </div>
@@ -93,8 +147,12 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                   required
                   value={newIntegrationEndpoint}
                   onChange={(e) => setNewIntegrationEndpoint(e.target.value)}
-                  placeholder="https://api.guardians.ai/v1/intercept/salesforce"
-                  className="w-full bg-black border border-neutral-800 rounded-xl px-4 py-2 text-sm font-mono text-indigo-400 focus:outline-none focus:border-neutral-600"
+                  placeholder="http://127.0.0.1:8000/v1/intercept/"
+                  className={`w-full border rounded-xl px-4 py-2 text-sm font-mono focus:outline-none ${
+                    isDark
+                      ? 'bg-black border-neutral-800 text-indigo-400 focus:border-neutral-600'
+                      : 'bg-white border-slate-300 text-indigo-600 focus:border-slate-500'
+                  }`}
                 />
               </div>
               <div className="flex justify-end space-x-3 pt-2">
@@ -107,7 +165,9 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                 </button>
                 <button
                   type="submit"
-                  className="bg-white text-black hover:bg-neutral-200 font-medium px-4 py-2 rounded-xl text-sm transition-all"
+                  className={`font-medium px-4 py-2 rounded-xl text-sm transition-all ${
+                    isDark ? 'bg-white text-black hover:bg-neutral-200' : 'bg-slate-900 text-white hover:bg-slate-800'
+                  }`}
                 >
                   Save & Connect
                 </button>
@@ -118,11 +178,20 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {integrationsList.map((item) => (
-            <div key={item.id} className={`border rounded-xl p-6 flex flex-col justify-between ${isDark ? 'border-neutral-900 bg-black' : 'border-slate-200 bg-white shadow-sm'}`}>
+            <div
+              key={item.id}
+              className={`border rounded-xl p-6 flex flex-col justify-between ${
+                isDark ? 'border-neutral-900 bg-black' : 'border-slate-200 bg-white shadow-sm'
+              }`}
+            >
               <div>
                 <div className="flex items-center justify-between mb-3">
                   <div className="flex items-center space-x-3">
-                    <div className={`p-2 rounded-lg border ${isDark ? 'bg-neutral-900 border-neutral-800 text-emerald-400' : 'bg-slate-100 border-slate-200 text-emerald-600'}`}>
+                    <div
+                      className={`p-2 rounded-lg border ${
+                        isDark ? 'bg-neutral-900 border-neutral-800 text-emerald-400' : 'bg-slate-100 border-slate-200 text-emerald-600'
+                      }`}
+                    >
                       <Webhook className="w-5 h-5" />
                     </div>
                     <div>
@@ -130,9 +199,11 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                       <p className={`text-xs ${isDark ? 'text-neutral-500' : 'text-slate-400'}`}>{item.type}</p>
                     </div>
                   </div>
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
-                    item.active ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-neutral-900 text-neutral-400 border-neutral-800'
-                  }`}>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
+                      item.active ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                    }`}
+                  >
                     {item.active ? 'Active' : 'Inactive'}
                   </span>
                 </div>
@@ -144,7 +215,9 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                       type="text"
                       readOnly
                       value={item.endpoint}
-                      className={`w-full text-xs font-mono px-3 py-2 rounded-lg border ${isDark ? 'bg-neutral-950 border-neutral-900 text-indigo-400' : 'bg-slate-50 border-slate-200 text-indigo-600'}`}
+                      className={`w-full text-xs font-mono px-3 py-2 rounded-lg border ${
+                        isDark ? 'bg-neutral-950 border-neutral-900 text-indigo-400' : 'bg-slate-50 border-slate-200 text-indigo-600'
+                      }`}
                     />
                     <button
                       onClick={() => {
@@ -152,7 +225,11 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                         setCopiedIntegrationId(item.id);
                         setTimeout(() => setCopiedIntegrationId(null), 2000);
                       }}
-                      className={`p-2 rounded-lg border transition-colors ${isDark ? 'bg-neutral-900 border-neutral-800 hover:bg-neutral-800 text-slate-300' : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'}`}
+                      className={`p-2 rounded-lg border transition-colors ${
+                        isDark
+                          ? 'bg-neutral-900 border-neutral-800 hover:bg-neutral-800 text-slate-300'
+                          : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
+                      }`}
                       title="Copy Endpoint"
                     >
                       {copiedIntegrationId === item.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
@@ -161,13 +238,13 @@ export default function IntegrationsTab({ isDark }: IntegrationsTabProps) {
                 </div>
               </div>
 
-              <div className="pt-4 border-t border-neutral-900 flex items-center justify-between">
+              <div className={`pt-4 border-t flex items-center justify-between ${isDark ? 'border-neutral-900' : 'border-slate-100'}`}>
                 <span className="text-xs text-neutral-400">Listener Status</span>
                 <button
                   onClick={() => toggleIntegration(item.id)}
                   className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                    item.active 
-                      ? 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20' 
+                    item.active
+                      ? 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
                       : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
                   }`}
                 >

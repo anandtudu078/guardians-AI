@@ -4,6 +4,9 @@ from app.core.config import settings
 from app.api.v1.endpoints import intercept
 from app.core.database import init_db  # Import our database initializer
 from app.models.db_models import ActionAuditLog  # Import models so SQLModel registers them
+from app.api.v1 import policies, api_keys, integrations
+
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -27,6 +30,11 @@ def on_startup():
 
 # Mount our v1 router cleanly ONCE under /v1/intercept
 app.include_router(intercept.router, prefix="/v1/intercept", tags=["Guardians Gateway"])
+app.include_router(policies.router)
+app.include_router(api_keys.router)
+app.include_router(integrations.router)
+app.include_router(settings.router)
+
 
 @app.get("/", tags=["Root"])
 async def root_welcome():
