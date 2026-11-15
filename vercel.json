@@ -1,6 +1,5 @@
 {
-  "framework": "nextjs",
-  "installCommand": "npm --prefix frontend install",
-  "buildCommand": "npm --prefix frontend run build",
-  "outputDirectory": "frontend/.next"
+  "installCommand": "if [ -f frontend/package.json ]; then npm --prefix frontend install; else npm install; fi",
+  "buildCommand": "if [ -f frontend/package.json ]; then npm --prefix frontend run build; else npm run build; fi",
+  "framework": "nextjs"
 }
