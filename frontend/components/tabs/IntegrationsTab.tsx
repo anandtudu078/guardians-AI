@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { Plus, Copy, Check, Webhook, Power } from 'lucide-react';
-import { adminHeaders } from '@/utils/apiHeaders';
+import { guardiansFetch, guardiansSend } from '@/utils/guardiansApi';
 
 export interface Integration {
   id: string;
@@ -29,7 +29,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
 
   const fetchIntegrations = useCallback(async () => {
     try {
-      const res = await fetch('http://127.0.0.1:8000/v1/integrations/');
+      const res = await guardiansFetch('/v1/integrations');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setIntegrationsList(Array.isArray(data) ? data : []);
@@ -49,10 +49,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
   const toggleIntegration = async (id: string) => {
     setErrorMsg('');
     try {
-      const res = await fetch(`http://127.0.0.1:8000/v1/integrations/${id}/toggle`, {
-        method: 'PATCH',
-        headers: adminHeaders(),
-      });
+      const res = await guardiansSend(`/v1/integrations/${id}/toggle`, 'PATCH');
       if (!res.ok) throw new Error(`Failed to toggle listener (HTTP ${res.status})`);
       const updated = await res.json();
       setIntegrationsList((prev) => prev.map((item) => (item.id === id ? updated : item)));
@@ -75,11 +72,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
     };
 
     try {
-      const res = await fetch('http://127.0.0.1:8000/v1/integrations/', {
-        method: 'POST',
-        headers: adminHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(newRecord),
-      });
+      const res = await guardiansSend('/v1/integrations', 'POST', newRecord);
       if (!res.ok) throw new Error(`Failed to save integration (HTTP ${res.status})`);
       const saved = await res.json();
 

@@ -264,6 +264,7 @@ guardians/
 │   │   ├── page.tsx                    # 6-panel control room shell
 │   │   ├── login/page.tsx              # Supabase Auth sign-in / sign-up
 │   │   ├── welcome/page.tsx            # Landing page + threat sandbox
+│   │   ├── api/guardians/[...path]/    # Authenticated server-side proxy to FastAPI
 │   │   ├── layout.tsx                  # Root layout, Geist fonts
 │   │   └── globals.css
 │   ├── components/
@@ -271,6 +272,7 @@ guardians/
 │   │   ├── Sidebar.tsx
 │   │   └── tabs/                       # WorkflowCanvas, AuditLogs, SecurityPolicies,
 │   │                                   # Integrations, ApiKeys, Settings
+│   ├── utils/guardiansApi.ts           # Browser helper: Supabase token → proxy
 │   ├── utils/supabaseClient.ts
 │   ├── next.config.ts
 │   └── package.json
@@ -303,7 +305,7 @@ REQUIRE_API_KEY=false
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | yes | SQLModel connection string. Use the `postgresql+psycopg://` driver prefix. |
-| `GATEWAY_API_KEY` | yes | Control-plane admin key, sent as `x-api-key` by operators calling the management endpoints (no default; must be present for settings to load). |
+| `GATEWAY_API_KEY` | yes | Control-plane admin key, sent as `x-api-key` by the console's server-side proxy and by any operator scripting the management endpoints directly (no default; must be present for settings to load). |
 | `REQUIRE_API_KEY` | no | `true` rejects `/v1/intercept/` calls without a valid `x-api-key`. Defaults to `false`. |
 
 ### 2. Run the FastAPI gateway
@@ -329,12 +331,16 @@ Create `frontend/.env.local`:
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-public-key>
+GUARDIANS_API_URL=http://127.0.0.1:8000
+GATEWAY_API_KEY=<same value as backend/.env>
 ```
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase project URL used by the browser client. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | Public anon key for operator sign-in. |
+| `GUARDIANS_API_URL` | no | Where the proxy forwards control-plane calls. Defaults to `http://127.0.0.1:8000`. |
+| `GATEWAY_API_KEY` | yes | Server-only admin key the proxy attaches as `x-api-key`. Never prefixed with `NEXT_PUBLIC_`, so it stays out of the browser bundle. |
 
 ### 4. Run the control room
 
@@ -347,7 +353,9 @@ npm run dev
 - Control Room: `http://localhost:3000` (redirects to `/login` without a session)
 - Landing page & sandbox: `http://localhost:3000/welcome`
 
-> The dashboard currently calls the gateway at `http://127.0.0.1:8000` (see the tab components). Change that base URL if you host the API elsewhere. CORS on the gateway allows all origins for local development — restrict it before production.
+> **How the console reaches the API.** Every control-plane call from the browser goes to `/api/guardians/…`, a Next route handler that verifies the operator's Supabase access token and then forwards to FastAPI with `GATEWAY_API_KEY`. No admin credential is ever shipped to the browser: unauthenticated and expired-session requests are rejected with `401` before the gateway is touched, and the key does not appear anywhere in `.next/static`. Change `GUARDIANS_API_URL` if you host the API elsewhere.
+>
+> The canvas also reads `GET /v1/integrations` and `GET /v1/policies` directly; those endpoints stay open because they carry no secrets. CORS on the gateway still allows all origins for local development — restrict it before production.
 
 ---
 

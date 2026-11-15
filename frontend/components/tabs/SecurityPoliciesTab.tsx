@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { adminHeaders } from '@/utils/apiHeaders';
+import { guardiansFetch, guardiansSend } from '@/utils/guardiansApi';
 
 interface SecurityPoliciesTabProps {
   isDark: boolean;
@@ -18,7 +18,7 @@ export default function SecurityPoliciesTab({ isDark }: SecurityPoliciesTabProps
 
   // Load active policies from FastAPI on mount
   useEffect(() => {
-    fetch('http://127.0.0.1:8000/v1/policies/')
+    guardiansFetch('/v1/policies')
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
@@ -46,15 +46,11 @@ export default function SecurityPoliciesTab({ isDark }: SecurityPoliciesTabProps
     setSavingPolicy(true);
     setErrorMsg('');
     try {
-      const res = await fetch('http://127.0.0.1:8000/v1/policies/', {
-        method: 'POST',
-        headers: adminHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({
-          prompt_injection_guard: promptInjectionGuard,
-          destructive_blocker: destructiveBlocker,
-          financial_threshold: Number(financialThreshold),
-          pii_sanitization: piiSanitization,
-        }),
+      const res = await guardiansSend('/v1/policies', 'POST', {
+        prompt_injection_guard: promptInjectionGuard,
+        destructive_blocker: destructiveBlocker,
+        financial_threshold: Number(financialThreshold),
+        pii_sanitization: piiSanitization,
       });
 
       if (!res.ok) {
