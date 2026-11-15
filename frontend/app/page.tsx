@@ -40,7 +40,7 @@ export default function Dashboard() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) {
-        router.push('/login');
+        router.push('/welcome');
       } else {
         setUserEmail(session.user.email || 'Developer');
       }
@@ -48,7 +48,7 @@ export default function Dashboard() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
-        router.push('/login');
+        router.push('/welcome');
       } else {
         setUserEmail(session?.user.email || 'Developer');
       }
