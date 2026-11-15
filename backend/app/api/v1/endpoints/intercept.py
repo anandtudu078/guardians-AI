@@ -1,34 +1,45 @@
-from fastapi import APIRouter, status, HTTPException, Depends
-from sqlmodel import Session
+from fastapi import APIRouter, status, HTTPException, Depends, Header
+from sqlmodel import Session, select
+from typing import Optional, List
+import os
 from app.schemas.agent import AgentActionPayload, InterceptResponse
 from app.services.rule_engine import rule_engine
 from app.core.database import get_session
 from app.models.db_models import ActionAuditLog
 
-router = APIRouter(prefix="/intercept", tags=["Guardians Gateway"])
+router = APIRouter(tags=["Guardians Gateway"])
 
 
 @router.post("/", response_model=InterceptResponse, status_code=status.HTTP_200_OK)
 async def intercept_agent_action(
         payload: AgentActionPayload,
-        db: Session = Depends(get_session)
+        db: Session = Depends(get_session),
+        x_api_key: Optional[str] = Header(None, alias="x-api-key")
 ):
     """
     Intercept an autonomous agent's proposed action, validate its schema,
-    evaluate deterministic safety rules, record an audit log in Supabase,
-    and decide whether to approve or pause.
+    evaluate deterministic safety rules via rule_engine, record an immutable
+    audit log in Supabase, and decide whether to approve or pause.
     """
+    # 1. Optional API Key Security Check (Enforceable via environment variable)
+    if os.getenv("REQUIRE_API_KEY", "false").lower() == "true":
+        if not x_api_key:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing required 'x-api-key' header for Guardians Gateway."
+            )
+
     try:
-        # 1. Evaluate safety rules via our rule engine service
+        # 2. Evaluate safety rules via our rule engine service
         result = rule_engine.evaluate(
             action=payload.proposed_action,
             parameters=payload.parameters
         )
 
-        # 2. Determine execution or next step string
+        # 3. Determine execution or next step string safely
         execution_detail = result.get("execution") or result.get("next_step")
 
-        # 3. Save the immutable audit snapshot into PostgreSQL / Supabase
+        # 4. Save the immutable audit snapshot into PostgreSQL / Supabase
         audit_entry = ActionAuditLog(
             workflow_id=payload.workflow_id,
             proposed_action=payload.proposed_action,
@@ -42,7 +53,7 @@ async def intercept_agent_action(
         db.commit()
         db.refresh(audit_entry)
 
-        # 4. Return the response matching our InterceptResponse schema
+        # 5. Return the response matching our InterceptResponse schema
         return InterceptResponse(
             status=result["status"],
             risk_level=result["risk_level"],
@@ -53,9 +64,32 @@ async def intercept_agent_action(
             execution=execution_detail
         )
 
+    except HTTPException as he:
+        db.rollback()
+        raise he
     except Exception as e:
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Guardians Gateway Database Error: {str(e)}"
+        )
+
+
+@router.get("/audit-logs", response_model=List[ActionAuditLog], status_code=status.HTTP_200_OK)
+async def get_audit_logs(
+    limit: int = 20,
+    db: Session = Depends(get_session),
+    x_api_key: Optional[str] = Header(None, alias="x-api-key")
+):
+    """
+    Retrieve recent immutable audit logs for the Next.js frontend dashboard.
+    """
+    try:
+        statement = select(ActionAuditLog).order_by(ActionAuditLog.id.desc()).limit(limit)
+        logs = db.exec(statement).all()
+        return logs
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to fetch audit logs: {str(e)}"
         )

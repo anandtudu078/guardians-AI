@@ -23,7 +23,6 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<'canvas' | 'audits' | 'policies' | 'integrations' | 'keys' | 'settings'>('canvas');
   const [theme, setTheme] = useState<'dark' | 'cream'>('dark');
   const [userEmail, setUserEmail] = useState<string | null>(null);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const router = useRouter();
 
   // Lifted Integrations State
@@ -57,19 +56,6 @@ export default function Dashboard() {
 
     return () => subscription.unsubscribe();
   }, [router]);
-
-  // Fetch audit logs
-  const fetchLogs = async () => {
-    const { data } = await supabase
-      .from('action_audit_logs')
-      .select('*')
-      .order('created_at', { ascending: false });
-    if (data) setAuditLogs(data);
-  };
-
-  useEffect(() => {
-    fetchLogs();
-  }, [activeTab]);
 
   // Dynamic React Flow Canvas Generator visualizing Interception & Monitoring Architecture
   useEffect(() => {
@@ -235,7 +221,7 @@ export default function Dashboard() {
           isDark={isDark}
         />
 
-.        <main className={`flex-1 relative flex flex-col overflow-hidden ${isDark ? 'bg-neutral-950' : 'bg-[#FDFBF7]'}`}>
+        <main className={`flex-1 relative flex flex-col overflow-hidden ${isDark ? 'bg-neutral-950' : 'bg-[#FDFBF7]'}`}>
           {activeTab === 'canvas' && (
             <WorkflowCanvasTab
               nodes={nodes}
@@ -248,11 +234,7 @@ export default function Dashboard() {
           )}
 
           {activeTab === 'audits' && (
-            <AuditLogsTab
-              auditLogs={auditLogs}
-              onRefresh={fetchLogs}
-              isDark={isDark}
-            />
+            <AuditLogsTab isDark={isDark} />
           )}
 
           {activeTab === 'policies' && (

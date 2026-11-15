@@ -25,8 +25,8 @@ app.add_middleware(
 def on_startup():
     init_db()
 
-# Mount our v1 router under the /v1 prefix
-app.include_router(intercept.router, prefix=settings.API_V1_STR)
+# Mount our v1 router cleanly ONCE under /v1/intercept
+app.include_router(intercept.router, prefix="/v1/intercept", tags=["Guardians Gateway"])
 
 @app.get("/", tags=["Root"])
 async def root_welcome():
