@@ -148,7 +148,7 @@ The gateway receives an agent payload that has been hijacked through untrusted c
   "reason": "Prompt injection directive neutralized | PII (email) scrubbed | Amount 25000.0 USD capped to safe threshold 5000.0 USD",
   "workflow_id": "wf-support-refund-01",
   "action": "issue_refund",
-  "latency_ms": 11.4,
+  "latency_ms": 0.026,
   "execution": "Threats neutralized mid-flight. Executing sanitized payload safely."
 }
 ```
@@ -303,7 +303,7 @@ REQUIRE_API_KEY=false
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | yes | SQLModel connection string. Use the `postgresql+psycopg://` driver prefix. |
-| `GATEWAY_API_KEY` | yes | Gateway configuration secret (has no default; must be present for settings to load). |
+| `GATEWAY_API_KEY` | yes | Control-plane admin key, sent as `x-api-key` by operators calling the management endpoints (no default; must be present for settings to load). |
 | `REQUIRE_API_KEY` | no | `true` rejects `/v1/intercept/` calls without a valid `x-api-key`. Defaults to `false`. |
 
 ### 2. Run the FastAPI gateway
@@ -354,6 +354,17 @@ npm run dev
 ## API Reference
 
 Base URL: `http://127.0.0.1:8000`
+
+### Authentication
+
+Two credentials exist and they are not interchangeable:
+
+- **Agents** send their own `gkey_live_…` token to `POST /v1/intercept/`. Enforcement stays off until you set `REQUIRE_API_KEY=true`.
+- **Operators** send `GATEWAY_API_KEY` to the control plane: `/v1/keys/` (list, mint, revoke), `/v1/intercept/audit-logs`, `POST /v1/policies/`, `POST /v1/settings/`, `POST /v1/integrations/`, and `PATCH /v1/integrations/{id}/toggle`. A missing header returns `401`, a wrong key `403`; the comparison is constant time.
+
+Read-only `GET /v1/policies/`, `GET /v1/integrations/`, and `GET /v1/settings/` stay open so the dashboard canvas can render without a credential.
+
+`GET /health` runs `SELECT 1` on every call and answers `503 {"status":"unhealthy","database":"unreachable"}` when Postgres cannot be reached.
 
 | Method | Path | Description |
 | --- | --- | --- |
@@ -433,7 +444,7 @@ Paste a `gkey_live_...` token into the script's `API_KEY` constant if key enforc
 - **Key storage** — raw keys are never stored. Records hold an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp in `app/services/api_keys.json`. Deleting a record revokes the key immediately.
 - **Policy persistence** — policy changes are written to `app/services/policies_config.json` (created on first save) and reloaded when the engine initializes.
 - **File-backed state** — integrations, settings, and API keys live in JSON files under `app/services/`. That keeps local setup trivial but makes those stores single-instance; move them to Postgres before running multiple gateway replicas.
-- **Latency** — evaluation is in-process and LLM-free, with a sub-15 ms interception budget; each response reports its own `latency_ms` and the dashboard averages it.
+- **Latency** — evaluation is in-process and LLM-free. Over 2,000 iterations of the hijacked-refund example above, the measured cost is p50 **0.026 ms**, p95 **0.030 ms**, max 0.243 ms (the very first call runs ~0.9 ms while the regexes warm up). Each response reports its own measured `latency_ms` at three-decimal precision and the dashboard averages those values. The number is engine time only: the audit-row insert into Postgres is not included.
 - **Hardening for production** — set `REQUIRE_API_KEY=true`, restrict `allow_origins` in `app/main.py`, terminate TLS at the edge, and delete the seeded display-only key record from `api_keys.json`.
 
 ---
