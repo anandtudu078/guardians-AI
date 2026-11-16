@@ -18,10 +18,16 @@ app = FastAPI(
     redoc_url="/redoc",
 )
 
+CORS_ORIGINS = [
+    origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    # Wildcards and credentials are incompatible; only enable credentials when
+    # the operator configured explicit origins.
+    allow_credentials="*" not in CORS_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )

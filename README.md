@@ -329,12 +329,13 @@ guardians/
 
 ### 1. Configure the backend
 
-Create `backend/.env`:
+Create `backend/.env` (or start from `backend/.env.example`):
 
 ```env
 DATABASE_URL=postgresql+psycopg://postgres:<password>@<host>:5432/postgres
 GATEWAY_API_KEY=replace-with-a-long-random-string
 REQUIRE_API_KEY=false
+CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 ```
 
 | Variable | Required | Purpose |
@@ -342,6 +343,7 @@ REQUIRE_API_KEY=false
 | `DATABASE_URL` | yes | SQLModel connection string. Use the `postgresql+psycopg://` driver prefix. |
 | `GATEWAY_API_KEY` | yes | Control-plane admin key, sent as `x-api-key` by the console's server-side proxy and by any operator scripting the management endpoints directly (no default; must be present for settings to load). |
 | `REQUIRE_API_KEY` | no | `true` rejects `/v1/intercept/` calls without a valid `x-api-key`. Defaults to `false`. |
+| `CORS_ORIGINS` | no | Comma-separated browser origins allowed to call the gateway. Defaults to `http://localhost:3000,http://127.0.0.1:3000`; a wildcard disables credentialed CORS. |
 
 ### 2. Run the FastAPI gateway
 
@@ -406,7 +408,7 @@ npm run build    # npm --prefix frontend run build
 
 > **How the console reaches the API.** Every control-plane call from the browser — canvas, audit logs, policies, integrations, keys, settings — goes to `/api/guardians/…`, a Next route handler that verifies the operator's Supabase access token, checks the email allowlist or server-controlled `app_metadata.role`, and then forwards to FastAPI with `GATEWAY_API_KEY`. Authorization fails closed: unauthenticated requests get `401`, authenticated users outside the allowlist get `403`. No admin credential is ever shipped to the browser. Change `GUARDIANS_API_URL` (or `NEXT_PUBLIC_API_URL`) if you host the API elsewhere.
 >
-> Keep public Supabase sign-ups disabled, or at least ensure every account you create is on the allowlist. Read-only `GET /v1/policies/` and `/v1/integrations/` remain open on the gateway; `GET /v1/settings/` now requires the admin key because it contains the alert webhook URL. CORS on the gateway allows all origins for local development — restrict it before production.
+> Keep public Supabase sign-ups disabled, or at least ensure every account you create is on the allowlist. Read-only `GET /v1/policies/` and `/v1/integrations/` remain open on the gateway; `GET /v1/settings/` now requires the admin key because it contains the alert webhook URL. CORS defaults to the local console origins; set `CORS_ORIGINS` to your deployed console and preview domains.
 
 ---
 
@@ -558,7 +560,7 @@ uvicorn app.main:app --host 0.0.0.0 --port $PORT
 
 Set `DATABASE_URL`, `GATEWAY_API_KEY`, and `REQUIRE_API_KEY` in the service environment, and point the health check at `/health`. Because startup tolerates an unreachable database, a bad `DATABASE_URL` will not crash-loop the service, but `/health` will answer `503` until Postgres is reachable.
 
-CORS is currently open (`allow_origins=["*"]`) to keep local and preview deployments simple. Restrict it to your console origins before exposing the gateway publicly.
+CORS is controlled by `CORS_ORIGINS` and defaults to `http://localhost:3000,http://127.0.0.1:3000`. Add every deployed console and preview origin to that list; if you set `*`, credentialed CORS is disabled automatically.
 
 ---
 
@@ -571,7 +573,7 @@ CORS is currently open (`allow_origins=["*"]`) to keep local and preview deploym
 - **Policy persistence** — policy changes are written to `app/services/policies_config.json` (created on first save) and reloaded when the engine initializes.
 - **File-backed state** — integrations, settings, and API keys live in JSON files under `app/services/`. That keeps local setup trivial but makes those stores single-instance; move them to Postgres before running multiple gateway replicas.
 - **Latency** — evaluation is in-process and LLM-free. Over 2,000 iterations of the hijacked-refund example, the measured cost is p50 **0.026 ms**, p95 **0.030 ms**, max 0.243 ms (the very first call runs ~0.9 ms while the regexes warm up). Each response reports its own measured `latency_ms` at three-decimal precision and the dashboard averages those values. The number is engine time only: the audit-row insert into Postgres is not included.
-- **Hardening for production** — set `REQUIRE_API_KEY=true`, restrict `allow_origins` in `app/main.py`, terminate TLS at the edge, and delete the seeded display-only key record from `api_keys.json`.
+- **Hardening for production** — set `REQUIRE_API_KEY=true`, set `CORS_ORIGINS` to your console domains, terminate TLS at the edge, and delete the seeded display-only key record from `api_keys.json`.
 
 ---
 

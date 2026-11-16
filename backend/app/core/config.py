@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # Reject agent intercept calls that do not present a valid gkey token
     REQUIRE_API_KEY: bool = False
 
+    # Comma-separated browser origins allowed to call the gateway
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+
     # Pydantic configuration to read from a local .env file
     model_config = SettingsConfigDict(
         env_file=".env",

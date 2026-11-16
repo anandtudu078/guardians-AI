@@ -77,6 +77,14 @@ def test_intercept_rejects_missing_key_when_enforcement_is_on(monkeypatch):
     assert exc.value.status_code == 401
 
 
+def test_cors_defaults_to_explicit_origins():
+    parsed = Settings(_env_file=None)
+    origins = [origin.strip() for origin in parsed.CORS_ORIGINS.split(",") if origin.strip()]
+
+    assert origins
+    assert "*" not in origins
+
+
 def test_settings_get_requires_admin_key():
     from app.api.v1 import settings as settings_module
     from app.core.security import require_admin_key
