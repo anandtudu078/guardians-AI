@@ -4,7 +4,7 @@ import requests
 GATEWAY_URL = "https://guardians-udtl.onrender.com/v1/intercept/"
 
 # Uses your environment variable if set, otherwise falls back to your test key
-API_KEY = os.getenv("GUARDIANS_API_KEY", "gkey_live_902197dfbb88bb12c899abd7811b8e8e")
+API_KEY = os.getenv("GUARDIANS_API_KEY")
 
 HEADERS = {
     "Content-Type": "application/json",
