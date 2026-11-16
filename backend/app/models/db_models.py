@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any
+from sqlalchemy import Index
 from sqlmodel import SQLModel, Field, Column, JSON
 
 
@@ -9,8 +10,17 @@ class ActionAuditLog(SQLModel, table=True):
     intercepted by the Guardians gateway, stored in Supabase PostgreSQL.
     """
     __tablename__ = "action_audit_logs"
+    __table_args__ = (
+        Index("idx_action_audit_logs_key_created_at", "api_key_id", "created_at"),
+        Index("idx_action_audit_logs_workflow_created_at", "workflow_id", "created_at"),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
+    api_key_id: Optional[str] = Field(
+        default=None,
+        index=True,
+        description="The gateway API key ID that authenticated this request",
+    )
     workflow_id: str = Field(index=True, description="The agent workflow session ID")
     proposed_action: str = Field(description="The action requested by the agent")
 
@@ -25,5 +35,5 @@ class ActionAuditLog(SQLModel, table=True):
     # Use timezone-aware UTC datetime to satisfy modern psycopg drivers
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
-        description="Timestamp of interception"
+        description="Timestamp of interception",
     )

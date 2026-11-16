@@ -1,6 +1,7 @@
 from fastapi import APIRouter, status, HTTPException, Depends, Header
 from sqlmodel import Session, select
 from typing import Optional, List
+import hashlib
 import os
 from app.schemas.agent import AgentActionPayload, InterceptResponse
 from app.services.rule_engine import rule_engine
@@ -10,6 +11,22 @@ from app.api.v1.api_keys import verify_api_key
 from app.core.security import require_admin_key
 
 router = APIRouter(tags=["Guardians Gateway"])
+
+
+def _derive_key_identifier(raw_key: Optional[str], verified_result: object) -> Optional[str]:
+    """
+    Extract the key ID if verify_api_key returns a model/dict, otherwise fall back
+    to a deterministic prefix+hash identifier so every authenticated call is indexed.
+    """
+    if not raw_key:
+        return None
+    if hasattr(verified_result, "id") and getattr(verified_result, "id") is not None:
+        return str(getattr(verified_result, "id"))
+    if isinstance(verified_result, dict) and verified_result.get("id") is not None:
+        return str(verified_result["id"])
+    digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:12]
+    prefix = raw_key[:12] if len(raw_key) >= 12 else "gkey"
+    return f"{prefix}_{digest}"
 
 
 @router.post("/", response_model=InterceptResponse, status_code=status.HTTP_200_OK)
@@ -31,12 +48,15 @@ async def intercept_agent_action(
             detail="Missing required 'x-api-key' header for Guardians Gateway."
         )
 
+    resolved_key_id: Optional[str] = None
     if x_api_key:
-        if not verify_api_key(x_api_key):
+        verified = verify_api_key(x_api_key)
+        if not verified:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Invalid or revoked 'x-api-key' token."
             )
+        resolved_key_id = _derive_key_identifier(x_api_key, verified)
 
     try:
         # 2. Evaluate safety rules via our rule engine service
@@ -51,6 +71,7 @@ async def intercept_agent_action(
 
         # 4. Save the immutable audit snapshot into PostgreSQL / Supabase
         audit_entry = ActionAuditLog(
+            api_key_id=resolved_key_id,
             workflow_id=payload.workflow_id,
             proposed_action=payload.proposed_action,
             parameters=sanitized_params,
@@ -93,21 +114,23 @@ async def intercept_agent_action(
 )
 async def get_audit_logs(
     limit: int = 20,
+    api_key_id: Optional[str] = None,
     db: Session = Depends(get_session),
 ):
     """
     Retrieve recent immutable audit logs for the Next.js frontend dashboard.
 
-    Audit rows carry workflow IDs and customer order references, so they sit
-    behind the same admin key as the rest of the control plane.
+    Supports optional filtering by `api_key_id` using the composite
+    `(api_key_id, created_at DESC)` index.
     """
     try:
-        statement = select(ActionAuditLog).order_by(ActionAuditLog.id.desc()).limit(limit)
+        statement = select(ActionAuditLog)
+        if api_key_id:
+            statement = statement.where(ActionAuditLog.api_key_id == api_key_id)
+        statement = statement.order_by(ActionAuditLog.created_at.desc()).limit(limit)
         logs = db.exec(statement).all()
         return logs
     except Exception as e:
-        # Keep the dashboard functional if the audit table/database is unavailable
-        # (e.g. first run or misconfigured local DB) instead of surfacing a 500.
         import logging
 
         logging.getLogger(__name__).warning("Failed to fetch audit logs: %s", e)
