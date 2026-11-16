@@ -39,7 +39,7 @@ def _save_settings(data: dict):
     SETTINGS_FILE.write_text(json.dumps(data, indent=2))
 
 
-@router.get("/")
+@router.get("/", dependencies=[Depends(require_admin_key)])
 async def get_settings():
     return _load_settings()
 

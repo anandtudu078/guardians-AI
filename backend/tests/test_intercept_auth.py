@@ -77,6 +77,23 @@ def test_intercept_rejects_missing_key_when_enforcement_is_on(monkeypatch):
     assert exc.value.status_code == 401
 
 
+def test_settings_get_requires_admin_key():
+    from app.api.v1 import settings as settings_module
+    from app.core.security import require_admin_key
+
+    get_route = next(
+        route
+        for route in settings_module.router.routes
+        if getattr(route, "path", None) == "/v1/settings/"
+        and "GET" in getattr(route, "methods", set())
+    )
+
+    assert any(
+        dependency.call is require_admin_key
+        for dependency in get_route.dependant.dependencies
+    )
+
+
 def test_intercept_rejects_invalid_key_even_when_enforcement_is_off(monkeypatch):
     monkeypatch.setattr(settings, "REQUIRE_API_KEY", False)
     monkeypatch.setattr(intercept_endpoint, "verify_api_key", lambda _key: False)

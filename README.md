@@ -360,6 +360,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-public-key>
 NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
 GUARDIANS_API_URL=http://127.0.0.1:8000
 GATEWAY_API_KEY=<same value as backend/.env>
+OPERATOR_EMAILS=you@company.com
 ```
 
 | Variable | Required | Purpose |
@@ -369,6 +370,8 @@ GATEWAY_API_KEY=<same value as backend/.env>
 | `NEXT_PUBLIC_API_URL` | no | Public gateway base URL. Used by the landing page's Swagger link and the integrations copy-endpoint helper, and as the proxy's fallback target. Defaults to `http://127.0.0.1:8000`. |
 | `GUARDIANS_API_URL` | no | Server-only proxy target. Takes precedence over `NEXT_PUBLIC_API_URL`. Defaults to `http://127.0.0.1:8000`. |
 | `GATEWAY_API_KEY` | yes | Server-only admin key the proxy attaches as `x-api-key`. Never prefixed with `NEXT_PUBLIC_`, so it stays out of the browser bundle. |
+| `OPERATOR_EMAILS` | yes | Comma-separated allowlist of operator emails permitted to use the control plane. Empty means nobody is authorized. |
+| `OPERATOR_ROLE` | no | Supabase `app_metadata.role` that also grants access. Defaults to `operator`; `user_metadata` is deliberately ignored because users can edit it. |
 
 Proxy target resolution: `GUARDIANS_API_URL` → `NEXT_PUBLIC_API_URL` → `http://127.0.0.1:8000`, with trailing slashes stripped.
 
@@ -391,9 +394,9 @@ npm run build    # npm --prefix frontend run build
 - Landing page & sandbox: `http://localhost:3000/welcome`
 - Operator sign-in / sign-up: `http://localhost:3000/login`
 
-> **How the console reaches the API.** Every control-plane call from the browser — canvas, audit logs, policies, integrations, keys, settings — goes to `/api/guardians/…`, a Next route handler that verifies the operator's Supabase access token and then forwards to FastAPI with `GATEWAY_API_KEY`. No admin credential is ever shipped to the browser: unauthenticated and expired-session requests are rejected with `401` before the gateway is touched, and the key does not appear anywhere in `.next/static`. Change `GUARDIANS_API_URL` (or `NEXT_PUBLIC_API_URL`) if you host the API elsewhere.
+> **How the console reaches the API.** Every control-plane call from the browser — canvas, audit logs, policies, integrations, keys, settings — goes to `/api/guardians/…`, a Next route handler that verifies the operator's Supabase access token, checks the email allowlist or server-controlled `app_metadata.role`, and then forwards to FastAPI with `GATEWAY_API_KEY`. Authorization fails closed: unauthenticated requests get `401`, authenticated users outside the allowlist get `403`. No admin credential is ever shipped to the browser. Change `GUARDIANS_API_URL` (or `NEXT_PUBLIC_API_URL`) if you host the API elsewhere.
 >
-> Read-only `GET /v1/policies/`, `/v1/integrations/`, and `/v1/settings/` remain open on the gateway so scripts and local tooling can inspect them; the console itself still routes through the proxy. CORS on the gateway allows all origins for local development — restrict it before production.
+> Keep public Supabase sign-ups disabled, or at least ensure every account you create is on the allowlist. Read-only `GET /v1/policies/` and `/v1/integrations/` remain open on the gateway; `GET /v1/settings/` now requires the admin key because it contains the alert webhook URL. CORS on the gateway allows all origins for local development — restrict it before production.
 
 ---
 
@@ -408,7 +411,7 @@ Two credentials exist and they are not interchangeable:
 - **Agents** send their own `gkey_live_…` token to `POST /v1/intercept/`. Enforcement stays off until you set `REQUIRE_API_KEY=true`. If a token is supplied while enforcement is off, it is still validated.
 - **Operators** send `GATEWAY_API_KEY` to the control plane: `/v1/keys/` (list, mint, revoke), `/v1/intercept/audit-logs`, `POST /v1/policies/`, `POST /v1/settings/`, `POST /v1/integrations/`, and `PATCH /v1/integrations/{id}/toggle`. A missing header returns `401`, a wrong key `403`; the comparison is constant time.
 
-Read-only `GET /v1/policies/`, `GET /v1/integrations/`, and `GET /v1/settings/` stay open.
+Read-only `GET /v1/policies/` and `GET /v1/integrations/` stay open. `GET /v1/settings/` requires the admin key because it returns the alert webhook URL.
 
 `GET /health` runs `SELECT 1` on every call and answers `503 {"status":"unhealthy","database":"unreachable"}` when Postgres cannot be reached.
 
@@ -533,6 +536,7 @@ Set these environment variables in the Vercel project:
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
 - `NEXT_PUBLIC_API_URL` — public FastAPI URL, also used for the Swagger link
 - `GUARDIANS_API_URL` — API base the server proxy targets (optional if `NEXT_PUBLIC_API_URL` is set)
+- `OPERATOR_EMAILS` — comma-separated allowlist of emails allowed to use the console
 - `GATEWAY_API_KEY` — server-only admin key
 
 ### Render (backend)

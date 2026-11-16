@@ -4,9 +4,13 @@ import { NextRequest, NextResponse } from 'next/server';
  * Server-side proxy for the Guardians control plane.
  *
  * The browser never sees the admin key: it authenticates with its Supabase
- * session, this handler verifies that token, then forwards the call to FastAPI
- * with `GATEWAY_API_KEY` attached. Keeping the key here also means the proxy,
- * not the browser, decides who may reach `/v1/keys`, audit logs and the writes.
+ * session, this handler verifies that token and authorizes the operator, then
+ * forwards the call to FastAPI with `GATEWAY_API_KEY` attached.
+ *
+ * Authorization is fail-closed. A valid Supabase session is not enough: the
+ * user's email must appear in OPERATOR_EMAILS, or the server-controlled
+ * `app_metadata.role` must equal OPERATOR_ROLE. Never trust `user_metadata`
+ * here, because users can edit it themselves.
  */
 
 const API_BASE = (
@@ -18,19 +22,38 @@ const API_BASE = (
 const ADMIN_KEY = process.env.GATEWAY_API_KEY;
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+const OPERATOR_ROLE = process.env.OPERATOR_ROLE ?? 'operator';
 
-async function operatorIsSignedIn(request: NextRequest): Promise<boolean> {
+const OPERATOR_EMAILS = new Set(
+  (process.env.OPERATOR_EMAILS ?? '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean),
+);
+
+type OperatorAuth = 'authorized' | 'unauthenticated' | 'forbidden';
+
+async function authorizeOperator(request: NextRequest): Promise<OperatorAuth> {
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  if (!token || !SUPABASE_URL || !SUPABASE_ANON_KEY) return false;
+  if (!token || !SUPABASE_URL || !SUPABASE_ANON_KEY) return 'unauthenticated';
 
   try {
     const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
       cache: 'no-store',
     });
-    return res.ok;
+    if (!res.ok) return 'unauthenticated';
+
+    const user = await res.json();
+    const role = user?.app_metadata?.role;
+    if (typeof role === 'string' && role === OPERATOR_ROLE) return 'authorized';
+
+    const email = typeof user?.email === 'string' ? user.email.toLowerCase() : '';
+    if (email && OPERATOR_EMAILS.has(email)) return 'authorized';
+
+    return 'forbidden';
   } catch {
-    return false;
+    return 'unauthenticated';
   }
 }
 
@@ -38,10 +61,19 @@ async function forward(
   request: NextRequest,
   context: { params: Promise<{ path: string[] }> },
 ): Promise<NextResponse> {
-  if (!(await operatorIsSignedIn(request))) {
+  const auth = await authorizeOperator(request);
+
+  if (auth === 'unauthenticated') {
     return NextResponse.json(
       { detail: 'Operator session required.' },
       { status: 401 },
+    );
+  }
+
+  if (auth === 'forbidden') {
+    return NextResponse.json(
+      { detail: 'Operator is not authorized for this workspace.' },
+      { status: 403 },
     );
   }
 
