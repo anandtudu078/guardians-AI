@@ -274,8 +274,12 @@ guardians/
 │   │       ├── integrations_config.json
 │   │       ├── settings_config.json
 │   │       └── policies_config.json    # Created on first policy save
+│   ├── migrations/
+│   │   └── 001_add_api_key_id_and_indexes.sql
 │   ├── tests/
-│   │   └── test_rule_engine.py         # Sanitizer, threshold, toggle, latency tests
+│   │   ├── test_rule_engine.py         # Sanitizer, threshold, toggle, latency tests
+│   │   ├── test_intercept_auth.py      # Key enforcement + settings auth
+│   │   └── test_migrations.py          # Migration packaging smoke test
 │   ├── demo_agent.py                   # Four-scenario simulation client
 │   ├── pytest.ini
 │   ├── runtime.txt                     # Python 3.12.7 for Render
@@ -348,7 +352,7 @@ uvicorn app.main:app --reload
 - Gateway: `http://127.0.0.1:8000`
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - `GET /health` executes `SELECT 1` and returns `503` when the database is unreachable.
-- The `action_audit_logs` table is created automatically on startup. If the database is temporarily unreachable, startup logs the error and keeps the server up; `/health` reports unhealthy until connectivity returns.
+- The `action_audit_logs` table is created automatically on startup, then checked-in SQL migrations in `backend/migrations/` are applied. If the database is temporarily unreachable, startup logs the error and keeps the server up; `/health` reports unhealthy until connectivity returns.
 
 ### 3. Configure the frontend
 
@@ -556,6 +560,7 @@ CORS is currently open (`allow_origins=["*"]`) to keep local and preview deploym
 ## Data, Persistence & Security Notes
 
 - **Audit trail** — `action_audit_logs` stores workflow ID, proposed action, the *sanitized* parameter snapshot, status, risk level, reason, measured latency, a timezone-aware UTC timestamp, and `api_key_id`. Rows are append-only from the application's perspective. Two composite indexes support the console's queries: `(api_key_id, created_at)` and `(workflow_id, created_at)`.
+- **Schema migrations** — startup runs `create_all` and then every idempotent `.sql` file in `backend/migrations/` against Postgres, so older databases gain the `api_key_id` column and indexes without a manual step. For managed deployments you can also run the SQL directly before starting the service.
 - **Key attribution** — `api_key_id` is derived from the presented agent key. When the key lookup yields a record ID it is stored directly; otherwise the gateway writes a deterministic `prefix_sha256` fingerprint. A rejected key never reaches the audit insert.
 - **Key storage** — raw keys are never stored. Records hold an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp in `app/services/api_keys.json`. Last use is refreshed on every verified interception. Deleting a record revokes the key immediately.
 - **Policy persistence** — policy changes are written to `app/services/policies_config.json` (created on first save) and reloaded when the engine initializes.
