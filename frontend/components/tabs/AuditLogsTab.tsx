@@ -97,7 +97,7 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
         {/* Error Banner */}
         {error && (
           <div className="bg-red-950/60 border border-red-800 text-red-200 px-4 py-3 rounded-xl text-xs">
-            ⚠️ {error} — Ensure FastAPI is running on port 8000.
+            ⚠️ {error}
           </div>
         )}
 

@@ -9,6 +9,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Shield, Webhook, CheckCircle2, AlertCircle } from 'lucide-react';
+import { guardiansFetch } from '@/utils/guardiansApi';
 
 interface WorkflowCanvasTabProps {
   nodes: any[];
@@ -32,18 +33,18 @@ export default function WorkflowCanvasTab({
 
   const fetchLiveTopology = useCallback(async () => {
     try {
-      const [intRes, polRes] = await Promise.all([
-        fetch('http://127.0.0.1:8000/v1/integrations/'),
-        fetch('http://127.0.0.1:8000/v1/policies/'),
+      const [intRes, polRes] = await Promise.allSettled([
+        guardiansFetch('/v1/integrations/'),
+        guardiansFetch('/v1/policies/'),
       ]);
 
-      if (intRes.ok) {
-        const intData = await intRes.json();
+      if (intRes.status === 'fulfilled' && intRes.value.ok) {
+        const intData = await intRes.value.json();
         setActiveIntegrations(Array.isArray(intData) ? intData.filter((i: any) => i.active) : []);
       }
 
-      if (polRes.ok) {
-        const polData = await polRes.json();
+      if (polRes.status === 'fulfilled' && polRes.value.ok) {
+        const polData = await polRes.value.json();
         setPolicies(polData);
       }
     } catch (err) {

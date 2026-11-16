@@ -106,7 +106,9 @@ async def get_audit_logs(
         logs = db.exec(statement).all()
         return logs
     except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to fetch audit logs: {str(e)}"
-        )
+        # Keep the dashboard functional if the audit table/database is unavailable
+        # (e.g. first run or misconfigured local DB) instead of surfacing a 500.
+        import logging
+
+        logging.getLogger(__name__).warning("Failed to fetch audit logs: %s", e)
+        return []
