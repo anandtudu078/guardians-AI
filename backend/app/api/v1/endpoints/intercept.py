@@ -9,6 +9,7 @@ from app.core.database import get_session
 from app.models.db_models import ActionAuditLog
 from app.api.v1.api_keys import verify_api_key
 from app.core.security import require_admin_key
+from app.services import config_store
 
 router = APIRouter(tags=["Guardians Gateway"])
 
@@ -59,17 +60,29 @@ async def intercept_agent_action(
         resolved_key_id = _derive_key_identifier(x_api_key, verified)
 
     try:
-        # 2. Evaluate safety rules via our rule engine service
+        # 2. Refresh policies from the shared store so every instance enforces
+        # the latest admin configuration. Best-effort: the audit insert below
+        # already requires a working database.
+        try:
+            rule_engine.apply_policies(config_store.get_policies(db))
+        except Exception as exc:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "Could not refresh security policies from the database: %s", exc
+            )
+
+        # 3. Evaluate safety rules via our rule engine service
         result = rule_engine.evaluate(
             action=payload.proposed_action,
             parameters=payload.parameters
         )
 
-        # 3. Determine execution or next step string safely
+        # 4. Determine execution or next step string safely
         execution_detail = result.get("execution") or result.get("next_step")
         sanitized_params = result.get("sanitized_parameters", payload.parameters)
 
-        # 4. Save the immutable audit snapshot into PostgreSQL / Supabase
+        # 5. Save the immutable audit snapshot into PostgreSQL / Supabase
         audit_entry = ActionAuditLog(
             api_key_id=resolved_key_id,
             workflow_id=payload.workflow_id,
@@ -84,7 +97,7 @@ async def intercept_agent_action(
         db.commit()
         db.refresh(audit_entry)
 
-        # 5. Return the response matching our InterceptResponse schema
+        # 6. Return the response matching our InterceptResponse schema
         return InterceptResponse(
             status=result["status"],
             risk_level=result["risk_level"],

@@ -1,0 +1,146 @@
+"""Tests for the database-backed configuration store.
+
+Settings, integrations, API keys, and policies used to live in JSON files, which
+silently reset on any deploy with an ephemeral filesystem. These tests pin the
+database behaviour, including the idempotent first-run seeding.
+"""
+
+import os
+
+import pytest
+from sqlmodel import Session, SQLModel, create_engine
+from sqlalchemy.pool import StaticPool
+
+os.environ.setdefault("DATABASE_URL", "sqlite://")
+os.environ.setdefault("GATEWAY_API_KEY", "test-admin-key")
+
+from app.services import config_store  # noqa: E402
+
+
+@pytest.fixture()
+def session():
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+    with Session(engine) as db:
+        config_store.seed_defaults(db)
+        yield db
+
+
+def test_seeding_matches_the_previous_file_defaults(session):
+    settings = config_store.get_settings(session)
+    assert settings["org_name"] == "Guardians AI Production"
+    assert settings["retention_days"] == "90"
+
+    integrations = config_store.list_integrations(session)
+    assert [item["id"] for item in integrations] == [
+        "shopify",
+        "gmail",
+        "whatsapp",
+        "webhook",
+    ]
+    assert integrations[3]["active"] is False
+
+    policies = config_store.get_policies(session)
+    assert policies["financial_threshold"] == 5000.0
+
+
+def test_seeding_is_idempotent(session):
+    config_store.seed_defaults(session)
+
+    assert len(config_store.list_integrations(session)) == 4
+
+
+def test_settings_round_trip(session):
+    updated = config_store.save_settings(
+        session,
+        {
+            "org_name": "Acme Ops",
+            "cluster_region": "eu-west-1",
+            "webhook_url": "https://hooks.slack.com/services/AAA",
+            "retention_days": "30",
+        },
+    )
+
+    assert updated["org_name"] == "Acme Ops"
+    assert config_store.get_settings(session)["retention_days"] == "30"
+
+
+def test_api_key_secret_is_returned_once_and_only_the_hash_is_stored(session):
+    created = config_store.create_api_key(session, "CI agent")
+
+    assert created["secret_key"].startswith("gkey_live_")
+    assert "..." in created["key_prefix"]
+    assert created["secret_key"] not in str(config_store.list_api_keys(session))
+
+    stored = config_store.verify_api_key_hash(session, created["secret_key"])
+    assert stored is not None
+    assert stored.key_hash == config_store.hash_key(created["secret_key"])
+
+
+def test_unknown_or_revoked_keys_do_not_verify(session):
+    created = config_store.create_api_key(session, "short-lived")
+
+    assert config_store.verify_api_key_hash(session, "gkey_live_nope") is None
+    assert config_store.revoke_api_key(session, created["id"]) is True
+    assert config_store.verify_api_key_hash(session, created["secret_key"]) is None
+    assert config_store.revoke_api_key(session, created["id"]) is False
+
+
+def test_key_usage_timestamp_is_recorded(session):
+    created = config_store.create_api_key(session, "agent")
+    stored = config_store.verify_api_key_hash(session, created["secret_key"])
+
+    config_store.touch_api_key(session, stored)
+
+    assert "UTC" in stored.last_used
+
+
+def test_integrations_upsert_and_toggle(session):
+    saved = config_store.upsert_integration(
+        session,
+        {
+            "id": "linear",
+            "name": "Linear",
+            "type": "Issue Tracker",
+            "active": True,
+            "endpoint": "http://127.0.0.1:8000/v1/intercept/",
+        },
+    )
+    assert saved["id"] == "linear"
+
+    toggled = config_store.toggle_integration(session, "linear")
+    assert toggled["active"] is False
+
+    # Saving the same ID again replaces the record instead of duplicating it.
+    config_store.upsert_integration(session, {**saved, "name": "Linear (prod)"})
+    listed = config_store.list_integrations(session)
+    assert [item["id"] for item in listed].count("linear") == 1
+    assert listed[0]["name"] == "Linear (prod)"
+
+    assert config_store.toggle_integration(session, "missing") is None
+
+
+def test_policies_are_persisted_and_applied_to_the_rule_engine(session):
+    from app.services.rule_engine import RuleEngine
+
+    engine = RuleEngine()
+    updated = config_store.save_policies(
+        session,
+        {
+            "prompt_injection_guard": False,
+            "destructive_blocker": False,
+            "financial_threshold": 250.0,
+            "pii_sanitization": False,
+        },
+    )
+
+    assert updated["financial_threshold"] == 250.0
+    assert config_store.get_policies(session)["prompt_injection_guard"] is False
+
+    engine.apply_policies(updated)
+    assert engine.prompt_injection_guard is False
+    assert engine.max_financial_threshold == 250.0

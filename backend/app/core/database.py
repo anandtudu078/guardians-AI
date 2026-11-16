@@ -4,6 +4,7 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlmodel import create_engine, SQLModel, Session
 from app.core.config import settings
+from app.services.config_store import seed_defaults
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 
@@ -46,6 +47,11 @@ def init_db():
     """
     SQLModel.metadata.create_all(engine)
     _apply_sql_migrations()
+
+    # Populate the settings/policy/integration defaults on a fresh database so
+    # the console has something meaningful to render on first boot.
+    with Session(engine) as session:
+        seed_defaults(session)
 
 def get_session():
     """

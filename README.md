@@ -261,7 +261,6 @@ guardians/
 │   ├── app/
 │   │   ├── main.py                     # FastAPI app, CORS, startup init, /health
 │   │   ├── api/
-│   │   │   ├── deps.py                 # Legacy API-key helper
 │   │   │   └── v1/
 │   │   │       ├── endpoints/
 │   │   │       │   └── intercept.py    # POST /v1/intercept/ + GET audit-logs
@@ -275,16 +274,15 @@ guardians/
 │   │   │   ├── agent.py                # Intercept request/response contracts
 │   │   │   └── intercept.py            # Earlier request schema kept for compatibility
 │   │   └── services/
-│   │       ├── rule_engine.py          # Deterministic sanitizer + policy state
-│   │       ├── api_keys.json           # Hashed key store (runtime)
-│   │       ├── integrations_config.json
-│   │       ├── settings_config.json
-│   │       └── policies_config.json    # Created on first policy save
+│   │       ├── rule_engine.py          # Deterministic sanitizer + in-memory policy state
+│   │       └── config_store.py         # DB-backed settings, integrations, keys, policies
 │   ├── migrations/
 │   │   └── 001_add_api_key_id_and_indexes.sql
 │   ├── tests/
 │   │   ├── test_rule_engine.py         # Sanitizer, threshold, toggle, latency tests
 │   │   ├── test_intercept_auth.py      # Key enforcement + settings auth
+│   │   ├── test_control_plane_auth.py  # Admin-key coverage for every control-plane route
+│   │   ├── test_config_store.py        # Seeding + CRUD against the database store
 │   │   └── test_migrations.py          # Migration packaging smoke test
 │   ├── demo_agent.py                   # Four-scenario simulation client
 │   ├── pytest.ini
@@ -408,7 +406,7 @@ npm run build    # npm --prefix frontend run build
 
 > **How the console reaches the API.** Every control-plane call from the browser — canvas, audit logs, policies, integrations, keys, settings — goes to `/api/guardians/…`, a Next route handler that verifies the operator's Supabase access token, checks the email allowlist or server-controlled `app_metadata.role`, and then forwards to FastAPI with `GATEWAY_API_KEY`. Authorization fails closed: unauthenticated requests get `401`, authenticated users outside the allowlist get `403`. No admin credential is ever shipped to the browser. Change `GUARDIANS_API_URL` (or `NEXT_PUBLIC_API_URL`) if you host the API elsewhere.
 >
-> Keep public Supabase sign-ups disabled, or at least ensure every account you create is on the allowlist. Read-only `GET /v1/policies/` and `/v1/integrations/` remain open on the gateway; `GET /v1/settings/` now requires the admin key because it contains the alert webhook URL. CORS defaults to the local console origins; set `CORS_ORIGINS` to your deployed console and preview domains.
+> Keep public Supabase sign-ups disabled, or at least ensure every account you create is on the allowlist. Read-only `GET /v1/policies/` remains open on the gateway; `GET /v1/settings/` and `GET /v1/integrations/` require the admin key because they expose the alert webhook URL and the configured connector endpoints. CORS defaults to the local console origins; set `CORS_ORIGINS` to your deployed console and preview domains.
 
 ---
 
@@ -421,9 +419,9 @@ Base URL: `http://127.0.0.1:8000`
 Two credentials exist and they are not interchangeable:
 
 - **Agents** send their own `gkey_live_…` token to `POST /v1/intercept/`. Enforcement stays off until you set `REQUIRE_API_KEY=true`. If a token is supplied while enforcement is off, it is still validated.
-- **Operators** send `GATEWAY_API_KEY` to the control plane: `/v1/keys/` (list, mint, revoke), `/v1/intercept/audit-logs`, `POST /v1/policies/`, `POST /v1/settings/`, `POST /v1/integrations/`, and `PATCH /v1/integrations/{id}/toggle`. A missing header returns `401`, a wrong key `403`; the comparison is constant time.
+- **Operators** send `GATEWAY_API_KEY` to the control plane: `/v1/keys/` (list, mint, revoke), `/v1/intercept/audit-logs`, `GET /v1/integrations/`, `POST /v1/policies/`, `GET`/`POST /v1/settings/`, `POST /v1/integrations/`, and `PATCH /v1/integrations/{id}/toggle`. A missing header returns `401`, a wrong key `403`; the comparison is constant time.
 
-Read-only `GET /v1/policies/` and `GET /v1/integrations/` stay open. `GET /v1/settings/` requires the admin key because it returns the alert webhook URL.
+Read-only `GET /v1/policies/` stays open so the console can render the policy switches before signing in. `GET /v1/settings/` requires the admin key because it returns the alert webhook URL, and `GET /v1/integrations/` requires it because it lists internal connector endpoints.
 
 `GET /health` runs `SELECT 1` on every call and answers `503 {"status":"unhealthy","database":"unreachable"}` when Postgres cannot be reached.
 
@@ -569,11 +567,11 @@ CORS is controlled by `CORS_ORIGINS` and defaults to `http://localhost:3000,http
 - **Audit trail** — `action_audit_logs` stores workflow ID, proposed action, the *sanitized* parameter snapshot, status, risk level, reason, measured latency, a timezone-aware UTC timestamp, and `api_key_id`. Rows are append-only from the application's perspective. Two composite indexes support the console's queries: `(api_key_id, created_at)` and `(workflow_id, created_at)`.
 - **Schema migrations** — startup runs `create_all` and then every idempotent `.sql` file in `backend/migrations/` against Postgres, so older databases gain the `api_key_id` column and indexes without a manual step. For managed deployments you can also run the SQL directly before starting the service.
 - **Key attribution** — `api_key_id` is derived from the presented agent key. When the key lookup yields a record ID it is stored directly; otherwise the gateway writes a deterministic `prefix_sha256` fingerprint. A rejected key never reaches the audit insert.
-- **Key storage** — raw keys are never stored. Records hold an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp in `app/services/api_keys.json`. Last use is refreshed on every verified interception. Deleting a record revokes the key immediately.
-- **Policy persistence** — policy changes are written to `app/services/policies_config.json` (created on first save) and reloaded when the engine initializes.
-- **File-backed state** — integrations, settings, and API keys live in JSON files under `app/services/`. That keeps local setup trivial but makes those stores single-instance; move them to Postgres before running multiple gateway replicas.
+- **Key storage** — raw keys are never stored. The `gateway_api_keys` table holds an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp. Last use is refreshed on every verified interception. Deleting a record revokes the key immediately.
+- **Policy persistence** — policies live in the single-row `security_policies` table. The engine keeps an in-memory copy for the hot path and refreshes it from the table on every interception, so an update applies to all gateway replicas immediately.
+- **Console configuration** — settings (`gateway_settings`), integrations (`integration_targets`), API keys, and policies are database rows, not files. First startup seeds a default workspace, the four sample integrations, and default policies; the seed never overwrites existing rows. This is safe on serverless and ephemeral filesystems, where a file-backed store would silently reset on each deploy.
 - **Latency** — evaluation is in-process and LLM-free. Over 2,000 iterations of the hijacked-refund example, the measured cost is p50 **0.026 ms**, p95 **0.030 ms**, max 0.243 ms (the very first call runs ~0.9 ms while the regexes warm up). Each response reports its own measured `latency_ms` at three-decimal precision and the dashboard averages those values. The number is engine time only: the audit-row insert into Postgres is not included.
-- **Hardening for production** — set `REQUIRE_API_KEY=true`, set `CORS_ORIGINS` to your console domains, terminate TLS at the edge, and delete the seeded display-only key record from `api_keys.json`.
+- **Hardening for production** — set `REQUIRE_API_KEY=true`, set `CORS_ORIGINS` to your console domains, terminate TLS at the edge, and mint agent keys from the console (no display-only placeholder keys are seeded).
 
 ---
 

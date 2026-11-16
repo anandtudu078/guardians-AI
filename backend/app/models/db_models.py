@@ -4,6 +4,10 @@ from sqlalchemy import Index
 from sqlmodel import SQLModel, Field, Column, JSON
 
 
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class ActionAuditLog(SQLModel, table=True):
     """
     Database table model for logging and auditing every autonomous agent action
@@ -37,3 +41,64 @@ class ActionAuditLog(SQLModel, table=True):
         default_factory=lambda: datetime.now(timezone.utc),
         description="Timestamp of interception",
     )
+
+
+class GatewaySetting(SQLModel, table=True):
+    """
+    Single-row table holding the console's organisation settings.
+
+    These used to live in ``services/settings_config.json``, which is lost on
+    every redeploy of an ephemeral or serverless backend.
+    """
+    __tablename__ = "gateway_settings"
+
+    id: int = Field(default=1, primary_key=True)
+    org_name: str
+    cluster_region: str
+    webhook_url: str
+    retention_days: str
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class GatewayApiKey(SQLModel, table=True):
+    """
+    Hashed agent API keys. Only the SHA-256 hash is stored, so a database leak
+    does not hand over usable gateway credentials.
+    """
+    __tablename__ = "gateway_api_keys"
+
+    id: str = Field(primary_key=True)
+    name: str
+    key_prefix: str = Field(description="Masked key for display, never the secret")
+    key_hash: str = Field(index=True, description="SHA-256 of the full key")
+    created_at: datetime = Field(default_factory=_utcnow)
+    last_used: str = Field(default="Never")
+
+
+class IntegrationTarget(SQLModel, table=True):
+    """An agent/connector endpoint registered with the gateway."""
+    __tablename__ = "integration_targets"
+
+    id: str = Field(primary_key=True)
+    name: str
+    type: str
+    active: bool = Field(default=True)
+    endpoint: str
+    sort_order: int = Field(default=0, description="Ordering tie-breaker for seeded rows")
+    created_at: datetime = Field(default_factory=_utcnow)
+    updated_at: datetime = Field(default_factory=_utcnow)
+
+
+class SecurityPolicy(SQLModel, table=True):
+    """
+    Single-row table holding the rule engine's live policy configuration so it
+    survives restarts and is shared by every gateway instance.
+    """
+    __tablename__ = "security_policies"
+
+    id: int = Field(default=1, primary_key=True)
+    prompt_injection_guard: bool = Field(default=True)
+    destructive_blocker: bool = Field(default=True)
+    financial_threshold: float = Field(default=5000.0)
+    pii_sanitization: bool = Field(default=True)
+    updated_at: datetime = Field(default_factory=_utcnow)
