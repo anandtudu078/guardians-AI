@@ -83,24 +83,24 @@ export default function WorkflowCanvasTab({
               <div className="space-y-1 text-left">
                 <div
                   className={`text-[10px] px-2 py-1 rounded border font-mono ${
-                    policies.block_prompt_injections !== false
+                    policies.prompt_injection_guard !== false
                       ? 'bg-emerald-950/60 border-emerald-800/70 text-emerald-400'
                       : 'bg-neutral-900 border-neutral-800 text-neutral-500'
                   }`}
                 >
-                  {policies.block_prompt_injections !== false ? '✓' : '✕'} Prompt Injection Shield
+                  {policies.prompt_injection_guard !== false ? '✓' : '✕'} Prompt Injection Shield
                 </div>
                 <div
                   className={`text-[10px] px-2 py-1 rounded border font-mono ${
-                    policies.redact_pii !== false
+                    policies.pii_sanitization !== false
                       ? 'bg-emerald-950/60 border-emerald-800/70 text-emerald-400'
                       : 'bg-neutral-900 border-neutral-800 text-neutral-500'
                   }`}
                 >
-                  {policies.redact_pii !== false ? '✓' : '✕'} PII Scrubbing Active
+                  {policies.pii_sanitization !== false ? '✓' : '✕'} PII Scrubbing Active
                 </div>
                 <div className="text-[10px] px-2 py-1 rounded border font-mono bg-cyan-950/50 border-cyan-800/60 text-cyan-300">
-                  ✓ Cap: ${Number(policies.max_financial_cap ?? 5000).toLocaleString()}
+                  ✓ Cap: ${Number(policies.financial_threshold ?? 5000).toLocaleString()}
                 </div>
               </div>
             </div>
