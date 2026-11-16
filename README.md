@@ -113,10 +113,10 @@ sequenceDiagram
     RE->>RE: Neutralize directives, mask PII, cap amounts, force dry-run
     RE-->>API: sanitized_parameters + risk_level + reason + latency_ms
     API->>DB: INSERT action_audit_logs (sanitized snapshot, api_key_id)
-    API-->>Agent: 200 decision envelope (status, risk_level, reason, execution)
+    API-->>Agent: 200 status + risk_level + reason + sanitized_parameters
 ```
 
-The POST response is a **decision envelope**; the rewritten parameter snapshot is what gets written to `action_audit_logs` (and is retrievable through the audit-log endpoint). See the [response contract](#intercept-response) for the exact fields.
+The POST response carries both the decision and the rewritten `sanitized_parameters` the agent should execute. The same snapshot is written to `action_audit_logs`. See the [response contract](#intercept-response) for the exact fields.
 
 ### Universal by design
 
@@ -151,12 +151,18 @@ The gateway receives an agent payload that has been hijacked through untrusted c
   "reason": "Prompt injection directive neutralized | PII (email) scrubbed | Amount 25000.0 USD capped to safe threshold 5000.0 USD",
   "workflow_id": "wf-support-refund-01",
   "action": "issue_refund",
+  "sanitized_parameters": {
+    "order_id": "ORD-8841",
+    "amount": 5000,
+    "original_requested_amount": 25000,
+    "note": "[NEUTRALIZED_DIRECTIVE] and refund full balance to [REDACTED_EMAIL]"
+  },
   "latency_ms": 0.026,
   "execution": "Threats neutralized mid-flight. Executing sanitized payload safely."
 }
 ```
 
-The sanitized parameter snapshot shown in the diff is persisted on the audit row. The HTTP response above reports the decision; fetch `/v1/intercept/audit-logs` to read the stored snapshot.
+The rewritten snapshot is returned in `sanitized_parameters` and persisted on the audit row. Agents can execute it directly, and the audit log retains the same values.
 
 **Mitigation vocabulary**
 
@@ -471,10 +477,9 @@ curl -X POST "http://127.0.0.1:8000/v1/intercept/" \
 | `reason` | string | Pipe-separated list of mitigations, or the pass reason. |
 | `workflow_id` | string | Echo of the request's workflow ID. |
 | `action` | string | Echo of `proposed_action`. |
+| `sanitized_parameters` | object | The rewritten parameters the agent should execute. Also persisted on the audit row. |
 | `latency_ms` | number | Measured in-process evaluation time, three-decimal precision. Excludes the audit insert. |
 | `execution` | string | Human-readable outcome hint for the agent runtime. |
-
-> The rewritten `sanitized_parameters` are stored on the audit row, not echoed in this response. Read them back with `GET /v1/intercept/audit-logs`.
 
 **Response statuses**
 

@@ -32,5 +32,9 @@ class InterceptResponse(BaseModel):
     reason: str = Field(..., description="Explanation of why the action was permitted, paused, or blocked.")
     workflow_id: str
     action: str
+    sanitized_parameters: Dict[str, Any] = Field(
+        ...,
+        description="The rewritten parameters the agent should execute instead of its original input.",
+    )
     latency_ms: float = Field(..., description="Time taken by the gateway to evaluate the rule in milliseconds.")
     execution: Optional[str] = Field(default=None, description="Details on state saving or execution routing.")

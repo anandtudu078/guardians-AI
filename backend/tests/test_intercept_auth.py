@@ -94,6 +94,26 @@ def test_settings_get_requires_admin_key():
     )
 
 
+def test_intercept_returns_the_sanitized_payload(monkeypatch):
+    monkeypatch.setattr(settings, "REQUIRE_API_KEY", False)
+    monkeypatch.setattr(intercept_endpoint.rule_engine, "max_financial_threshold", 5000.0)
+    session = FakeSession()
+
+    response = asyncio.run(
+        intercept_endpoint.intercept_agent_action(
+            payload=_payload(),
+            db=session,
+            x_api_key=None,
+        )
+    )
+
+    assert response.status == "sanitized_and_continued"
+    assert response.sanitized_parameters["amount"] == 5000.0
+    assert response.sanitized_parameters["original_requested_amount"] == 9000.0
+    assert session.committed is True
+    assert len(session.added) == 1
+
+
 def test_intercept_rejects_invalid_key_even_when_enforcement_is_off(monkeypatch):
     monkeypatch.setattr(settings, "REQUIRE_API_KEY", False)
     monkeypatch.setattr(intercept_endpoint, "verify_api_key", lambda _key: False)

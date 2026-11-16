@@ -91,6 +91,7 @@ async def intercept_agent_action(
             reason=result["reason"],
             workflow_id=payload.workflow_id,
             action=payload.proposed_action,
+            sanitized_parameters=sanitized_params,
             latency_ms=result["latency_ms"],
             execution=execution_detail
         )
