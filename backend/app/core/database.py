@@ -11,7 +11,7 @@ MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 # pool_pre_ping=True ensures stale or dropped connections are automatically reconnected
 engine = create_engine(
     str(settings.DATABASE_URL),
-    echo=True,  # Logs SQL statements to the console for easy debugging during development
+    echo=settings.SQL_ECHO,  # Opt-in SQL logging; off by default so production logs stay clean
     pool_pre_ping=True
 )
 

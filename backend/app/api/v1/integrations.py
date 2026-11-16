@@ -6,7 +6,11 @@ from pydantic import BaseModel
 
 from app.core.security import require_admin_key
 
-router = APIRouter(prefix="/v1/integrations", tags=["Integrations"])
+router = APIRouter(
+    prefix="/v1/integrations",
+    tags=["Integrations"],
+    dependencies=[Depends(require_admin_key)],
+)
 
 INTEGRATIONS_FILE = Path(__file__).resolve().parent.parent.parent / "services" / "integrations_config.json"
 
@@ -70,7 +74,7 @@ async def list_integrations():
     return _load_integrations()
 
 
-@router.post("/", dependencies=[Depends(require_admin_key)])
+@router.post("/")
 async def add_integration(payload: IntegrationCreate):
     items = _load_integrations()
     new_item = payload.model_dump()
@@ -81,7 +85,7 @@ async def add_integration(payload: IntegrationCreate):
     return new_item
 
 
-@router.patch("/{integration_id}/toggle", dependencies=[Depends(require_admin_key)])
+@router.patch("/{integration_id}/toggle")
 async def toggle_integration(integration_id: str):
     items = _load_integrations()
     updated_item = None

@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # Comma-separated browser origins allowed to call the gateway
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
 
+    # Log every SQL statement; useful locally, noisy (and leaks payloads) in production
+    SQL_ECHO: bool = False
+
     # Pydantic configuration to read from a local .env file
     model_config = SettingsConfigDict(
         env_file=".env",
