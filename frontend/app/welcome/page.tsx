@@ -17,6 +17,13 @@ import {
   Layers,
   AlertTriangle,
 } from 'lucide-react';
+import PricingSection from '@/components/PricingSection';
+
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '');
+
+const API_DOCS_URL = `${API_BASE_URL}/docs`;
 
 const SCENARIOS = [
   {
@@ -193,8 +200,9 @@ export default function LandingPage() {
             <a href="#sandbox" className="hover:text-white transition-colors">Live Sandbox</a>
             <a href="#deliverables" className="hover:text-white transition-colors">What We Deliver</a>
             <a href="#architecture" className="hover:text-white transition-colors">3-Step Setup</a>
+            <a href="#pricing" className="hover:text-white transition-colors">Pricing</a>
             <a
-              href="http://127.0.0.1:8000/docs"
+              href={API_DOCS_URL}
               target="_blank"
               rel="noreferrer"
               className="hover:text-white transition-colors"
@@ -458,8 +466,13 @@ export default function LandingPage() {
           </div>
         </section>
 
+        {/* SaaS Pricing Tiers & Early Access Capture */}
+        <div className="mt-24">
+          <PricingSection />
+        </div>
+
         {/* Bottom CTA Banner */}
-        <section className="mt-24 text-center border border-emerald-900/40 bg-gradient-to-b from-emerald-950/30 to-neutral-950 rounded-3xl p-10 sm:p-14">
+        <section className="mt-16 text-center border border-emerald-900/40 bg-gradient-to-b from-emerald-950/30 to-neutral-950 rounded-3xl p-10 sm:p-14">
           <Lock className="w-8 h-8 text-emerald-400 mx-auto mb-4" />
           <h2 className="text-2xl sm:text-3xl font-bold mb-3">
             Ready to Inspect Your Live Agent Cluster?
@@ -494,8 +507,9 @@ export default function LandingPage() {
           </div>
           <div className="flex items-center space-x-6">
             <Link href="/" className="hover:text-neutral-300 transition-colors">Control Room</Link>
+            <a href="#pricing" className="hover:text-neutral-300 transition-colors">Pricing</a>
             <Link href="/login" className="hover:text-neutral-300 transition-colors">Login</Link>
-            <a href="http://127.0.0.1:8000/docs" target="_blank" rel="noreferrer" className="hover:text-neutral-300 transition-colors">
+            <a href={API_DOCS_URL} target="_blank" rel="noreferrer" className="hover:text-neutral-300 transition-colors">
               API Reference
             </a>
           </div>
