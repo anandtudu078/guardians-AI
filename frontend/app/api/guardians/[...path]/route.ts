@@ -9,7 +9,12 @@ import { NextRequest, NextResponse } from 'next/server';
  * not the browser, decides who may reach `/v1/keys`, audit logs and the writes.
  */
 
-const API_BASE = process.env.GUARDIANS_API_URL ?? 'http://127.0.0.1:8000';
+const API_BASE = (
+  process.env.GUARDIANS_API_URL ??
+  process.env.NEXT_PUBLIC_API_URL ??
+  'http://127.0.0.1:8000'
+).replace(/\/+$/, '');
+
 const ADMIN_KEY = process.env.GATEWAY_API_KEY;
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -48,7 +53,8 @@ async function forward(
   }
 
   const { path } = await context.params;
-  const target = `${API_BASE}/${path.join('/')}${request.nextUrl.search}`;
+  const trailingSlash = request.nextUrl.pathname.endsWith('/') ? '/' : '';
+  const target = `${API_BASE}/${path.join('/')}${trailingSlash}${request.nextUrl.search}`;
   const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.text();
 
   try {
