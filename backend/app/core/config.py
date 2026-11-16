@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     # Security / API Key for agents connecting to our gateway
     GATEWAY_API_KEY: str
 
+    # Reject agent intercept calls that do not present a valid gkey token
+    REQUIRE_API_KEY: bool = False
+
     # Pydantic configuration to read from a local .env file
     model_config = SettingsConfigDict(
         env_file=".env",

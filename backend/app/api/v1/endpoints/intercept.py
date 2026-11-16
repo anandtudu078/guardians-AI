@@ -2,9 +2,9 @@ from fastapi import APIRouter, status, HTTPException, Depends, Header
 from sqlmodel import Session, select
 from typing import Optional, List
 import hashlib
-import os
 from app.schemas.agent import AgentActionPayload, InterceptResponse
 from app.services.rule_engine import rule_engine
+from app.core.config import settings
 from app.core.database import get_session
 from app.models.db_models import ActionAuditLog
 from app.api.v1.api_keys import verify_api_key
@@ -41,7 +41,7 @@ async def intercept_agent_action(
     audit log in Supabase, and decide whether to approve or sanitize mid-flight.
     """
     # 1. API Key Verification (Enforced if REQUIRE_API_KEY=true or if x-api-key is provided)
-    require_key = os.getenv("REQUIRE_API_KEY", "false").lower() == "true"
+    require_key = settings.REQUIRE_API_KEY
     if require_key and not x_api_key:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
