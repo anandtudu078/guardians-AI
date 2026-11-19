@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -10,12 +12,28 @@ from app.api.v1 import policies, api_keys, integrations
 from app.api.v1 import settings as settings_router
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        init_db()
+    except Exception as exc:
+        # Don't block the server from starting if the database is temporarily
+        # unreachable (e.g. misconfigured host/network on first deploy). /health
+        # will report unhealthy until connectivity is restored.
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "Database initialization failed at startup; continuing without it: %s", exc
+        )
+    yield
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 CORS_ORIGINS = [
@@ -31,21 +49,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Startup event to initialize database tables
-@app.on_event("startup")
-def on_startup():
-    try:
-        init_db()
-    except Exception as exc:
-        # Don't block the server from starting if the database is temporarily
-        # unreachable (e.g. misconfigured host/network on first deploy). /health
-        # will report unhealthy until connectivity is restored.
-        import logging
-
-        logging.getLogger(__name__).exception(
-            "Database initialization failed at startup; continuing without it: %s", exc
-        )
 
 # Mount our v1 router cleanly ONCE under /v1/intercept
 app.include_router(intercept.router, prefix="/v1/intercept", tags=["Guardians Gateway"])
