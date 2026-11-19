@@ -338,7 +338,7 @@ CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | yes | SQLModel connection string. Use the `postgresql+psycopg://` driver prefix. |
+| `DATABASE_URL` | yes | SQLModel connection string. Use the `postgresql+psycopg://` driver prefix. On machines without an IPv6 route to the direct database host, use the Supabase pooler host (port `6543`) instead. |
 | `GATEWAY_API_KEY` | yes | Control-plane admin key, sent as `x-api-key` by the console's server-side proxy and by any operator scripting the management endpoints directly (no default; must be present for settings to load). |
 | `REQUIRE_API_KEY` | no | `true` rejects `/v1/intercept/` calls without a valid `x-api-key`. Defaults to `false`. |
 | `CORS_ORIGINS` | no | Comma-separated browser origins allowed to call the gateway. Defaults to `http://localhost:3000,http://127.0.0.1:3000`; a wildcard disables credentialed CORS. |
@@ -520,6 +520,15 @@ pytest
 ```
 
 `pytest.ini` adds the backend directory to `pythonpath` and limits discovery to `tests/`, so no environment variables are needed for these tests — they exercise `RuleEngine` directly.
+
+The console's server-side proxy has a Vitest suite at `frontend/__tests__/guardians-proxy.test.ts` covering every authorization branch (missing session, invalid token, non-operator, allowlist, `app_metadata.role`, missing admin key, unreachable gateway) plus method/body/query forwarding.
+
+```bash
+cd frontend
+npm test          # vitest run
+```
+
+`.github/workflows/ci.yml` runs the backend suite on Python 3.12 and the frontend tests, typecheck, lint, and production build on every push to `main` and every pull request.
 
 ---
 
