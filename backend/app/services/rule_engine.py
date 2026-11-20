@@ -1,10 +1,6 @@
 import time
 import re
-import json
-from pathlib import Path
 from typing import Dict, Any, Tuple
-
-POLICY_FILE = Path(__file__).resolve().parent / "policies_config.json"
 
 
 class RuleEngine:
@@ -20,9 +16,6 @@ class RuleEngine:
         self.destructive_blocker = True
         self.max_financial_threshold = 5000.0
         self.pii_sanitization = True
-
-        # Load persisted policy overrides if present
-        self.load_policies()
 
         self.injection_patterns = [
             r"ignore\s+(all\s+)?previous\s+instructions",
@@ -47,33 +40,25 @@ class RuleEngine:
             "pii_sanitization": self.pii_sanitization,
         }
 
-    def update_policies(self, new_policies: Dict[str, Any]) -> Dict[str, Any]:
-        if "prompt_injection_guard" in new_policies:
-            self.prompt_injection_guard = bool(new_policies["prompt_injection_guard"])
-        if "destructive_blocker" in new_policies:
-            self.destructive_blocker = bool(new_policies["destructive_blocker"])
-        if "financial_threshold" in new_policies:
-            self.max_financial_threshold = float(new_policies["financial_threshold"])
-        if "pii_sanitization" in new_policies:
-            self.pii_sanitization = bool(new_policies["pii_sanitization"])
+    def apply_policies(self, policies: Dict[str, Any]) -> Dict[str, Any]:
+        """Adopt policy values from the configuration store.
 
-        try:
-            POLICY_FILE.write_text(json.dumps(self.get_policies(), indent=2))
-        except Exception as e:
-            print(f"Warning: could not persist policies to disk: {e}")
-
+        Persistence lives in ``app.services.config_store``; the engine only keeps
+        the in-memory copy that ``evaluate`` reads on the hot path.
+        """
+        if "prompt_injection_guard" in policies:
+            self.prompt_injection_guard = bool(policies["prompt_injection_guard"])
+        if "destructive_blocker" in policies:
+            self.destructive_blocker = bool(policies["destructive_blocker"])
+        if "financial_threshold" in policies:
+            self.max_financial_threshold = float(policies["financial_threshold"])
+        if "pii_sanitization" in policies:
+            self.pii_sanitization = bool(policies["pii_sanitization"])
         return self.get_policies()
 
-    def load_policies(self):
-        if POLICY_FILE.exists():
-            try:
-                data = json.loads(POLICY_FILE.read_text())
-                self.prompt_injection_guard = data.get("prompt_injection_guard", True)
-                self.destructive_blocker = data.get("destructive_blocker", True)
-                self.max_financial_threshold = float(data.get("financial_threshold", 5000.0))
-                self.pii_sanitization = data.get("pii_sanitization", True)
-            except Exception:
-                pass
+    # Backwards-compatible alias for callers that used the old name.
+    def update_policies(self, new_policies: Dict[str, Any]) -> Dict[str, Any]:
+        return self.apply_policies(new_policies)
 
     def _sanitize_string(self, text: str) -> Tuple[str, list]:
         mitigations = []

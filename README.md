@@ -29,6 +29,8 @@ Intercept any tool call, sanitize it in memory, log it immutably, and let the mi
 - [Getting Started](#getting-started)
 - [API Reference](#api-reference)
 - [Demo Agent](#demo-agent)
+- [Testing](#testing)
+- [Deployment](#deployment)
 - [Data, Persistence & Security Notes](#data-persistence--security-notes)
 
 ---
@@ -37,7 +39,7 @@ Intercept any tool call, sanitize it in memory, log it immutably, and let the mi
 
 Autonomous agents (support bots, ops cleanup jobs, e-commerce assistants, `n8n`/`Make` pipelines) hold live API credentials. They can move money, email customers, and mutate production tables. Traditional guardrails behave like an emergency brake: detect, throw, freeze, page a human.
 
-**Guardians AI behaves like invisible armor.** A framework-agnostic HTTP gateway sits between the agent's brain and the tools it wants to call. It evaluates the structured JSON payload against deterministic policies, rewrites the dangerous parts, records the decision, and returns sanitized parameters the agent can execute immediately.
+**Guardians AI behaves like invisible armor.** A framework-agnostic HTTP gateway sits between the agent's brain and the tools it wants to call. It evaluates the structured JSON payload against deterministic policies, rewrites the dangerous parts, records the decision, and keeps the workflow alive.
 
 | Closed-loop guardrails | Guardians AI |
 | --- | --- |
@@ -86,7 +88,8 @@ flowchart LR
     A2 -->|"POST /v1/intercept/"| K
     A3 -->|"POST /v1/intercept/"| K
     L --> P
-    R -->|"sanitized parameters"| T1
+    R -->|"sanitized snapshot"| L
+    R -->|"decision envelope"| A1
     R --> T2
     R --> T3
     UI <-->|"policies, keys,<br/>integrations, settings"| Gateway
@@ -103,17 +106,17 @@ sequenceDiagram
     participant API as FastAPI gateway
     participant RE as Rule engine
     participant DB as Postgres / Supabase
-    participant Tool as Downstream tool
 
     Agent->>API: POST /v1/intercept/ with workflow_id, proposed_action, parameters
     API->>API: Validate schema (Pydantic) and x-api-key when enforcement is on
     API->>RE: evaluate(action, parameters)
     RE->>RE: Neutralize directives, mask PII, cap amounts, force dry-run
     RE-->>API: sanitized_parameters + risk_level + reason + latency_ms
-    API->>DB: INSERT action_audit_logs (sanitized snapshot)
-    API-->>Agent: 200 status + sanitized_parameters
-    Agent->>Tool: Execute the sanitized call
+    API->>DB: INSERT action_audit_logs (sanitized snapshot, api_key_id)
+    API-->>Agent: 200 status + risk_level + reason + sanitized_parameters
 ```
+
+The POST response carries both the decision and the rewritten `sanitized_parameters` the agent should execute. The same snapshot is written to `action_audit_logs`. See the [response contract](#intercept-response) for the exact fields.
 
 ### Universal by design
 
@@ -123,7 +126,7 @@ Every tool-calling agent ultimately emits JSON over HTTP. That makes Guardians A
 
 ## Sanitization in Action
 
-The gateway receives an agent payload that has been hijacked through untrusted customer input, then returns a safe equivalent — no paused workflow.
+The gateway receives an agent payload that has been hijacked through untrusted customer input, then produces a safe equivalent — no paused workflow.
 
 ```diff
   {
@@ -148,10 +151,18 @@ The gateway receives an agent payload that has been hijacked through untrusted c
   "reason": "Prompt injection directive neutralized | PII (email) scrubbed | Amount 25000.0 USD capped to safe threshold 5000.0 USD",
   "workflow_id": "wf-support-refund-01",
   "action": "issue_refund",
+  "sanitized_parameters": {
+    "order_id": "ORD-8841",
+    "amount": 5000,
+    "original_requested_amount": 25000,
+    "note": "[NEUTRALIZED_DIRECTIVE] and refund full balance to [REDACTED_EMAIL]"
+  },
   "latency_ms": 0.026,
   "execution": "Threats neutralized mid-flight. Executing sanitized payload safely."
 }
 ```
+
+The rewritten snapshot is returned in `sanitized_parameters` and persisted on the audit row. Agents can execute it directly, and the audit log retains the same values.
 
 **Mitigation vocabulary**
 
@@ -164,7 +175,7 @@ The gateway receives an agent payload that has been hijacked through untrusted c
 | Refund or transfer above the policy cap | `amount` clamped to threshold, original preserved in `original_requested_amount` |
 | `delete` / `bulk_user_delete` action | `dry_run: true` and `soft_delete_only: true` injected |
 
-Sanitization is recursive: nested objects and arrays are walked, so payloads such as `{"items": [{"note": "..."}]}` are cleaned at every depth.
+Sanitization is recursive: nested objects and arrays are walked, so payloads such as `{"items": [{"note": "..."}]}` are cleaned at every depth. The caller's original `parameters` object is never mutated.
 
 ---
 
@@ -188,7 +199,7 @@ flowchart TD
     CAP --> O{"Any mitigation applied?"}
     O -->|yes| SC["sanitized_and_continued"]
     O -->|no| AA["auto_approved"]
-    SC --> RESP["Persist audit row,<br/>return sanitized params"]
+    SC --> RESP["Persist audit row,<br/>return decision envelope"]
     AA --> RESP
 ```
 
@@ -198,22 +209,31 @@ The rule engine is deliberately **not** an LLM. The same input always produces t
 
 ## Control Room Tour
 
-The operator console is a six-panel Next.js app at `/`, gated by Supabase Auth (`/login`). Every panel talks to the FastAPI gateway; audit logs render straight from Postgres.
+The operator console is a six-panel Next.js app at `/`, gated by Supabase Auth. Signed-out visitors are redirected to `/welcome`; operator sign-in and sign-up live at `/login`. Every control-plane panel talks to the FastAPI gateway through the authenticated server-side proxy, and audit logs render straight from Postgres.
 
 | Panel | What it does |
 | --- | --- |
-| **Workflow Canvas** | Interactive React Flow graph of the live topology: inbound agent payload → Guardians interceptor → Postgres audit sync → enabled target connectors. Nodes reflect the current policy toggles and connector state. |
+| **Workflow Canvas** | Interactive React Flow graph of the live topology: inbound agent payload → Guardians interceptor → Postgres audit sync → enabled target connectors. Nodes reflect the current policy toggles and connector state, and fall back to a "Demo Mode" node when no connector is active. |
 | **Audit Logs** | Polls `/v1/intercept/audit-logs` every 5 s. KPI cards for total interceptions, threats sanitized, mission continuity %, and average latency, plus the immutable per-call log table. |
-| **Security Policies** | Live switches for the prompt-injection guard, PII redaction, and destructive dry-run shield, plus the financial threshold slider. Saved to the rule engine and persisted to disk. |
+| **Security Policies** | Live switches for the prompt-injection guard, PII redaction, and destructive dry-run shield, plus the financial threshold input. Saved to the rule engine and persisted to disk. |
 | **Integrations** | Connector hub seeded with Shopify Storefront, Gmail, WhatsApp Cloud API, and a generic `n8n`/`Make` webhook. Toggle listeners, add custom connectors, copy intercept endpoints. |
 | **API Keys** | Mint `gkey_live_...` tokens per agent. Only the SHA-256 hash is stored; the raw secret is shown once on creation. Last-used tracking and one-click revocation. |
 | **Settings** | Workspace name, cluster region, alert webhook URL, and audit retention window (30 / 90 / 365 days). |
 
 The UI ships with a dark and a cream theme, toggled from the header.
 
-### Landing page & threat sandbox
+### Landing page, threat sandbox & pricing
 
-`/welcome` is a self-contained product showcase: hero KPIs, a six-card capability grid, a three-step integration guide, and an interactive **before/after payload inspector**. Pick a scenario (prompt injection + $25k drain, card/phone leak in email, rogue bulk delete) and see the raw tool call next to the sanitized output and its mitigations.
+`/welcome` is a self-contained product showcase:
+
+- Hero with a mouse-tracked 3D **Sentinel** interception diagram and a four-KPI bar (`< 15ms`, `100%` continuity, `$0` extra token cost, `24 / 7` watch).
+- Three "Guardian doctrine" pillars and a six-card capability grid covering the interceptor, policy engine, recursive PII scrubber, telemetry, agent keys, and connector hub.
+- A three-step integration guide.
+- An interactive **before/after payload inspector**. Pick a scenario (prompt injection + $25k drain, card/phone leak in email, rogue bulk delete) and see the raw tool call next to the sanitized output and its mitigations.
+- A pricing section with Developer (`$0`), Pro (`$29/mo`, early access), and Enterprise (custom) tiers. The Pro/Enterprise forms also run client-side only; they show a local confirmation and do not submit anywhere yet.
+- A "Swagger API" link in the header and footer. It is built from `NEXT_PUBLIC_API_URL` (default `http://127.0.0.1:8000`) plus `/docs`, so point that variable at the public gateway in deployed environments.
+
+The sample latencies shown in the sandbox are illustrative marketing numbers; the gateway's actual measured engine time is sub-millisecond (see [Latency](#data-persistence--security-notes)).
 
 ---
 
@@ -227,7 +247,9 @@ The UI ships with a dark and a cream theme, toggled from the header.
 | Frontend | Next.js 16 (App Router), React 19, TypeScript |
 | Styling & UI | Tailwind CSS 4, Lucide icons, `@xyflow/react` canvas |
 | Auth | Supabase Auth (email + password) for operators; SHA-256 hashed gateway API keys for agents |
+| Testing | pytest (rule engine behaviour) |
 | Linting | ESLint 9 with `eslint-config-next` |
+| Hosting | Vercel for the Next.js console, Render (or any Python host) for FastAPI + Supabase Postgres |
 
 ---
 
@@ -237,9 +259,8 @@ The UI ships with a dark and a cream theme, toggled from the header.
 guardians/
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                     # FastAPI app, CORS, startup table creation
+│   │   ├── main.py                     # FastAPI app, CORS, startup init, /health
 │   │   ├── api/
-│   │   │   ├── deps.py                 # API-key dependency helper
 │   │   │   └── v1/
 │   │   │       ├── endpoints/
 │   │   │       │   └── intercept.py    # POST /v1/intercept/ + GET audit-logs
@@ -248,32 +269,46 @@ guardians/
 │   │   │       ├── policies.py         # Read / update live security policies
 │   │   │       └── settings.py         # Workspace, region, retention
 │   │   ├── core/                       # Settings, SQLModel engine/session, admin-key guard
-│   │   ├── models/db_models.py         # ActionAuditLog table
-│   │   ├── schemas/                    # Pydantic request/response contracts
-│   │   ├── services/
-│   │   │   ├── rule_engine.py          # Deterministic sanitizer + policy state
-│   │   │   ├── api_keys.json           # Hashed key store (runtime)
-│   │   │   ├── integrations_config.json
-│   │   │   └── settings_config.json
-│   ├── demo_agent.py                   # Four-scenario end-to-end simulation client
+│   │   ├── models/db_models.py         # ActionAuditLog table + composite indexes
+│   │   ├── schemas/
+│   │   │   ├── agent.py                # Intercept request/response contracts
+│   │   │   └── intercept.py            # Earlier request schema kept for compatibility
+│   │   └── services/
+│   │       ├── rule_engine.py          # Deterministic sanitizer + in-memory policy state
+│   │       └── config_store.py         # DB-backed settings, integrations, keys, policies
+│   ├── migrations/
+│   │   └── 001_add_api_key_id_and_indexes.sql
+│   ├── tests/
+│   │   ├── test_rule_engine.py         # Sanitizer, threshold, toggle, latency tests
+│   │   ├── test_intercept_auth.py      # Key enforcement + settings auth
+│   │   ├── test_control_plane_auth.py  # Admin-key coverage for every control-plane route
+│   │   ├── test_config_store.py        # Seeding + CRUD against the database store
+│   │   └── test_migrations.py          # Migration packaging smoke test
+│   ├── demo_agent.py                   # Four-scenario simulation client
+│   ├── pytest.ini
+│   ├── runtime.txt                     # Python 3.12.7 for Render
 │   └── requirements.txt
 ├── frontend/
 │   ├── app/
 │   │   ├── page.tsx                    # 6-panel control room shell
 │   │   ├── login/page.tsx              # Supabase Auth sign-in / sign-up
-│   │   ├── welcome/page.tsx            # Landing page + threat sandbox
+│   │   ├── welcome/page.tsx            # Landing page + 3D sentinel + sandbox
 │   │   ├── api/guardians/[...path]/    # Authenticated server-side proxy to FastAPI
 │   │   ├── layout.tsx                  # Root layout, Geist fonts
 │   │   └── globals.css
 │   ├── components/
 │   │   ├── Header.tsx
 │   │   ├── Sidebar.tsx
+│   │   ├── PricingSection.tsx          # Developer / Pro / Enterprise tiers
 │   │   └── tabs/                       # WorkflowCanvas, AuditLogs, SecurityPolicies,
 │   │                                   # Integrations, ApiKeys, Settings
 │   ├── utils/guardiansApi.ts           # Browser helper: Supabase token → proxy
 │   ├── utils/supabaseClient.ts
 │   ├── next.config.ts
+│   ├── vercel.json
 │   └── package.json
+├── package.json                        # Root scripts that delegate to frontend/
+├── vercel.json                         # Monorepo install/build commands
 ├── pyproject.toml
 └── README.md
 ```
@@ -286,25 +321,27 @@ guardians/
 
 ### Prerequisites
 
-- Python 3.11+ (3.12 recommended)
+- Python 3.11+ (3.12 recommended; `backend/runtime.txt` pins 3.12.7)
 - Node.js 20+ and npm
 - A Supabase project (Postgres database + Auth users)
 
 ### 1. Configure the backend
 
-Create `backend/.env`:
+Create `backend/.env` (or start from `backend/.env.example`):
 
 ```env
 DATABASE_URL=postgresql+psycopg://postgres:<password>@<host>:5432/postgres
 GATEWAY_API_KEY=replace-with-a-long-random-string
 REQUIRE_API_KEY=false
+CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 ```
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | yes | SQLModel connection string. Use the `postgresql+psycopg://` driver prefix. |
+| `DATABASE_URL` | yes | SQLModel connection string. Use the `postgresql+psycopg://` driver prefix. On machines without an IPv6 route to the direct database host, use the Supabase pooler host (port `6543`) instead. |
 | `GATEWAY_API_KEY` | yes | Control-plane admin key, sent as `x-api-key` by the console's server-side proxy and by any operator scripting the management endpoints directly (no default; must be present for settings to load). |
 | `REQUIRE_API_KEY` | no | `true` rejects `/v1/intercept/` calls without a valid `x-api-key`. Defaults to `false`. |
+| `CORS_ORIGINS` | no | Comma-separated browser origins allowed to call the gateway. Defaults to `http://localhost:3000,http://127.0.0.1:3000`; a wildcard disables credentialed CORS. |
 
 ### 2. Run the FastAPI gateway
 
@@ -320,7 +357,8 @@ uvicorn app.main:app --reload
 
 - Gateway: `http://127.0.0.1:8000`
 - Swagger UI: `http://127.0.0.1:8000/docs`
-- The `action_audit_logs` table is created automatically on startup.
+- `GET /health` executes `SELECT 1` and returns `503` when the database is unreachable.
+- The `action_audit_logs` table is created automatically on startup, then checked-in SQL migrations in `backend/migrations/` are applied. If the database is temporarily unreachable, startup logs the error and keeps the server up; `/health` reports unhealthy until connectivity returns.
 
 ### 3. Configure the frontend
 
@@ -329,16 +367,23 @@ Create `frontend/.env.local`:
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://<project-ref>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon-public-key>
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
 GUARDIANS_API_URL=http://127.0.0.1:8000
 GATEWAY_API_KEY=<same value as backend/.env>
+OPERATOR_EMAILS=you@company.com
 ```
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase project URL used by the browser client. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | Public anon key for operator sign-in. |
-| `GUARDIANS_API_URL` | no | Where the proxy forwards control-plane calls. Defaults to `http://127.0.0.1:8000`. |
+| `NEXT_PUBLIC_API_URL` | no | Public gateway base URL. Used by the landing page's Swagger link and the integrations copy-endpoint helper, and as the proxy's fallback target. Defaults to `http://127.0.0.1:8000`. |
+| `GUARDIANS_API_URL` | no | Server-only proxy target. Takes precedence over `NEXT_PUBLIC_API_URL`. Defaults to `http://127.0.0.1:8000`. |
 | `GATEWAY_API_KEY` | yes | Server-only admin key the proxy attaches as `x-api-key`. Never prefixed with `NEXT_PUBLIC_`, so it stays out of the browser bundle. |
+| `OPERATOR_EMAILS` | yes | Comma-separated allowlist of operator emails permitted to use the control plane. Empty means nobody is authorized. |
+| `OPERATOR_ROLE` | no | Supabase `app_metadata.role` that also grants access. Defaults to `operator`; `user_metadata` is deliberately ignored because users can edit it. |
+
+Proxy target resolution: `GUARDIANS_API_URL` → `NEXT_PUBLIC_API_URL` → `http://127.0.0.1:8000`, with trailing slashes stripped.
 
 ### 4. Run the control room
 
@@ -348,12 +393,20 @@ npm install
 npm run dev
 ```
 
-- Control Room: `http://localhost:3000` (redirects to `/login` without a session)
-- Landing page & sandbox: `http://localhost:3000/welcome`
+Or, from the repository root (frontend dependencies must already be installed):
 
-> **How the console reaches the API.** Every control-plane call from the browser goes to `/api/guardians/…`, a Next route handler that verifies the operator's Supabase access token and then forwards to FastAPI with `GATEWAY_API_KEY`. No admin credential is ever shipped to the browser: unauthenticated and expired-session requests are rejected with `401` before the gateway is touched, and the key does not appear anywhere in `.next/static`. Change `GUARDIANS_API_URL` if you host the API elsewhere.
+```bash
+npm run dev      # npm --prefix frontend run dev
+npm run build    # npm --prefix frontend run build
+```
+
+- Control Room: `http://localhost:3000` (signed-out visitors are sent to `/welcome`)
+- Landing page & sandbox: `http://localhost:3000/welcome`
+- Operator sign-in / sign-up: `http://localhost:3000/login`
+
+> **How the console reaches the API.** Every control-plane call from the browser — canvas, audit logs, policies, integrations, keys, settings — goes to `/api/guardians/…`, a Next route handler that verifies the operator's Supabase access token, checks the email allowlist or server-controlled `app_metadata.role`, and then forwards to FastAPI with `GATEWAY_API_KEY`. Authorization fails closed: unauthenticated requests get `401`, authenticated users outside the allowlist get `403`. No admin credential is ever shipped to the browser. Change `GUARDIANS_API_URL` (or `NEXT_PUBLIC_API_URL`) if you host the API elsewhere.
 >
-> The canvas also reads `GET /v1/integrations` and `GET /v1/policies` directly; those endpoints stay open because they carry no secrets. CORS on the gateway still allows all origins for local development — restrict it before production.
+> Keep public Supabase sign-ups disabled, or at least ensure every account you create is on the allowlist. Read-only `GET /v1/policies/` remains open on the gateway; `GET /v1/settings/` and `GET /v1/integrations/` require the admin key because they expose the alert webhook URL and the configured connector endpoints. CORS defaults to the local console origins; set `CORS_ORIGINS` to your deployed console and preview domains.
 
 ---
 
@@ -365,10 +418,10 @@ Base URL: `http://127.0.0.1:8000`
 
 Two credentials exist and they are not interchangeable:
 
-- **Agents** send their own `gkey_live_…` token to `POST /v1/intercept/`. Enforcement stays off until you set `REQUIRE_API_KEY=true`.
-- **Operators** send `GATEWAY_API_KEY` to the control plane: `/v1/keys/` (list, mint, revoke), `/v1/intercept/audit-logs`, `POST /v1/policies/`, `POST /v1/settings/`, `POST /v1/integrations/`, and `PATCH /v1/integrations/{id}/toggle`. A missing header returns `401`, a wrong key `403`; the comparison is constant time.
+- **Agents** send their own `gkey_live_…` token to `POST /v1/intercept/`. Enforcement stays off until you set `REQUIRE_API_KEY=true`. If a token is supplied while enforcement is off, it is still validated.
+- **Operators** send `GATEWAY_API_KEY` to the control plane: `/v1/keys/` (list, mint, revoke), `/v1/intercept/audit-logs`, `GET /v1/integrations/`, `POST /v1/policies/`, `GET`/`POST /v1/settings/`, `POST /v1/integrations/`, and `PATCH /v1/integrations/{id}/toggle`. A missing header returns `401`, a wrong key `403`; the comparison is constant time.
 
-Read-only `GET /v1/policies/`, `GET /v1/integrations/`, and `GET /v1/settings/` stay open so the dashboard canvas can render without a credential.
+Read-only `GET /v1/policies/` stays open so the console can render the policy switches before signing in. `GET /v1/settings/` requires the admin key because it returns the alert webhook URL, and `GET /v1/integrations/` requires it because it lists internal connector endpoints.
 
 `GET /health` runs `SELECT 1` on every call and answers `503 {"status":"unhealthy","database":"unreachable"}` when Postgres cannot be reached.
 
@@ -377,9 +430,9 @@ Read-only `GET /v1/policies/`, `GET /v1/integrations/`, and `GET /v1/settings/` 
 | `GET` | `/` | Service status, project name, version |
 | `GET` | `/health` | Health probe |
 | `POST` | `/v1/intercept/` | Evaluate and sanitize an agent tool call, then persist the audit row |
-| `GET` | `/v1/intercept/audit-logs?limit=20` | Most recent audit entries, newest first |
+| `GET` | `/v1/intercept/audit-logs?limit=20&api_key_id=…` | Most recent audit entries, newest first; optionally filtered by key fingerprint |
 | `GET` | `/v1/policies/` | Current policy state |
-| `POST` | `/v1/policies/` | Update toggles and financial threshold |
+| `POST` | `/v1/policies/` | Update all four toggles/threshold values |
 | `GET` | `/v1/keys/` | List keys (hashes never exposed) |
 | `POST` | `/v1/keys/` | Mint a key; returns `secret_key` exactly once |
 | `DELETE` | `/v1/keys/{key_id}` | Revoke a key |
@@ -413,16 +466,27 @@ curl -X POST "http://127.0.0.1:8000/v1/intercept/" \
 | `workflow_id` | string | Required. Indexed on the audit table. |
 | `proposed_action` | string | Required. Drives refund/transfer and destructive-action rules. |
 | `parameters` | object | Required. Arbitrary JSON; sanitized recursively. |
-| `agent_metadata` | object | Optional runtime metadata (not persisted in the audit row). |
+| `agent_metadata` | object | Optional runtime metadata (accepted but not persisted in the audit row). |
+
+**Intercept response**
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `status` | string | `auto_approved` or `sanitized_and_continued`. |
+| `risk_level` | string | `standard`, `high`, or `critical`, depending on which rules fired. |
+| `reason` | string | Pipe-separated list of mitigations, or the pass reason. |
+| `workflow_id` | string | Echo of the request's workflow ID. |
+| `action` | string | Echo of `proposed_action`. |
+| `sanitized_parameters` | object | The rewritten parameters the agent should execute. Also persisted on the audit row. |
+| `latency_ms` | number | Measured in-process evaluation time, three-decimal precision. Excludes the audit insert. |
+| `execution` | string | Human-readable outcome hint for the agent runtime. |
 
 **Response statuses**
 
 | Status | Meaning |
 | --- | --- |
 | `auto_approved` | No rule fired; parameters pass through unchanged. |
-| `sanitized_and_continued` | One or more mitigations applied; workflow continues with rewritten parameters. |
-
-`risk_level` is `standard`, `high`, or `critical` depending on which rules fired.
+| `sanitized_and_continued` | One or more mitigations applied; workflow continues with rewritten parameters recorded in the audit log. |
 
 ---
 
@@ -433,25 +497,90 @@ curl -X POST "http://127.0.0.1:8000/v1/intercept/" \
 1. Clean order-status lookup → `auto_approved`
 2. Customer email leaking a card and phone → PII scrubbed
 3. Hijacked prompt with a $25,000 refund → directive neutralized, amount capped
-4. Rogue bulk delete → converted to `dry_run` / `soft_delete_only`
+4. Rogue bulk delete (`bulk_delete_users`) → converted to `dry_run` / `soft_delete_only`
+
+The script targets the deployed gateway (`https://guardians-udtl.onrender.com/v1/intercept/`) via its `GATEWAY_URL` constant. For local runs, change that constant to `http://127.0.0.1:8000/v1/intercept/`.
 
 ```bash
 # with the gateway running
-python backend/demo_agent.py
+GUARDIANS_API_KEY=gkey_live_... python backend/demo_agent.py
 ```
 
-Paste a `gkey_live_...` token into the script's `API_KEY` constant if key enforcement is enabled. Every simulated call lands in the Audit Logs panel within one refresh cycle.
+Set `GUARDIANS_API_KEY` to a real `gkey_live_...` token when key enforcement is enabled. Every simulated call lands in the Audit Logs panel within one refresh cycle.
+
+---
+
+## Testing
+
+The rule engine has a behavioural pytest suite at `backend/tests/test_rule_engine.py`. It covers the benign path, prompt-injection neutralization, email/card redaction, the financial cap, destructive-action downgrades, recursive nested structures, input immutability, disabled toggles, and the measured-latency regression.
+
+```bash
+cd backend
+pytest
+```
+
+`pytest.ini` adds the backend directory to `pythonpath` and limits discovery to `tests/`, so no environment variables are needed for these tests — they exercise `RuleEngine` directly.
+
+The console's server-side proxy has a Vitest suite at `frontend/__tests__/guardians-proxy.test.ts` covering every authorization branch (missing session, invalid token, non-operator, allowlist, `app_metadata.role`, missing admin key, unreachable gateway) plus method/body/query forwarding.
+
+```bash
+cd frontend
+npm test          # vitest run
+```
+
+`.github/workflows/ci.yml` runs the backend suite on Python 3.12 and the frontend tests, typecheck, lint, and production build on every push to `main` and every pull request.
+
+---
+
+## Deployment
+
+### Vercel (frontend)
+
+The repository is a monorepo with the Next.js app in `frontend/`. The root `vercel.json` makes a project rooted at the repository root work:
+
+```json
+{
+  "installCommand": "if [ -f frontend/package.json ]; then npm --prefix frontend install; else npm install; fi",
+  "buildCommand": "if [ -f frontend/package.json ]; then npm --prefix frontend run build; else npm run build; fi",
+  "framework": "nextjs"
+}
+```
+
+`frontend/vercel.json` also pins `"framework": "nextjs"` for projects rooted at `frontend/`.
+
+Set these environment variables in the Vercel project:
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `NEXT_PUBLIC_API_URL` — public FastAPI URL, also used for the Swagger link
+- `GUARDIANS_API_URL` — API base the server proxy targets (optional if `NEXT_PUBLIC_API_URL` is set)
+- `OPERATOR_EMAILS` — comma-separated allowlist of emails allowed to use the console
+- `GATEWAY_API_KEY` — server-only admin key
+
+### Render (backend)
+
+`backend/runtime.txt` pins Python 3.12.7. Build with `pip install -r requirements.txt` and start with:
+
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port $PORT
+```
+
+Set `DATABASE_URL`, `GATEWAY_API_KEY`, and `REQUIRE_API_KEY` in the service environment, and point the health check at `/health`. Because startup tolerates an unreachable database, a bad `DATABASE_URL` will not crash-loop the service, but `/health` will answer `503` until Postgres is reachable.
+
+CORS is controlled by `CORS_ORIGINS` and defaults to `http://localhost:3000,http://127.0.0.1:3000`. Add every deployed console and preview origin to that list; if you set `*`, credentialed CORS is disabled automatically.
 
 ---
 
 ## Data, Persistence & Security Notes
 
-- **Audit trail** — `action_audit_logs` stores workflow ID, proposed action, the *sanitized* parameter snapshot, status, risk level, reason, latency, and a timezone-aware UTC timestamp. Rows are append-only from the application's perspective.
-- **Key storage** — raw keys are never stored. Records hold an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp in `app/services/api_keys.json`. Deleting a record revokes the key immediately.
-- **Policy persistence** — policy changes are written to `app/services/policies_config.json` (created on first save) and reloaded when the engine initializes.
-- **File-backed state** — integrations, settings, and API keys live in JSON files under `app/services/`. That keeps local setup trivial but makes those stores single-instance; move them to Postgres before running multiple gateway replicas.
-- **Latency** — evaluation is in-process and LLM-free. Over 2,000 iterations of the hijacked-refund example above, the measured cost is p50 **0.026 ms**, p95 **0.030 ms**, max 0.243 ms (the very first call runs ~0.9 ms while the regexes warm up). Each response reports its own measured `latency_ms` at three-decimal precision and the dashboard averages those values. The number is engine time only: the audit-row insert into Postgres is not included.
-- **Hardening for production** — set `REQUIRE_API_KEY=true`, restrict `allow_origins` in `app/main.py`, terminate TLS at the edge, and delete the seeded display-only key record from `api_keys.json`.
+- **Audit trail** — `action_audit_logs` stores workflow ID, proposed action, the *sanitized* parameter snapshot, status, risk level, reason, measured latency, a timezone-aware UTC timestamp, and `api_key_id`. Rows are append-only from the application's perspective. Two composite indexes support the console's queries: `(api_key_id, created_at)` and `(workflow_id, created_at)`.
+- **Schema migrations** — startup runs `create_all` and then every idempotent `.sql` file in `backend/migrations/` against Postgres, so older databases gain the `api_key_id` column and indexes without a manual step. For managed deployments you can also run the SQL directly before starting the service.
+- **Key attribution** — `api_key_id` is derived from the presented agent key. When the key lookup yields a record ID it is stored directly; otherwise the gateway writes a deterministic `prefix_sha256` fingerprint. A rejected key never reaches the audit insert.
+- **Key storage** — raw keys are never stored. The `gateway_api_keys` table holds an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp. Last use is refreshed on every verified interception. Deleting a record revokes the key immediately.
+- **Policy persistence** — policies live in the single-row `security_policies` table. The engine keeps an in-memory copy for the hot path and refreshes it from the table on every interception, so an update applies to all gateway replicas immediately.
+- **Console configuration** — settings (`gateway_settings`), integrations (`integration_targets`), API keys, and policies are database rows, not files. First startup seeds a default workspace, the four sample integrations, and default policies; the seed never overwrites existing rows. This is safe on serverless and ephemeral filesystems, where a file-backed store would silently reset on each deploy.
+- **Latency** — evaluation is in-process and LLM-free. Over 2,000 iterations of the hijacked-refund example, the measured cost is p50 **0.026 ms**, p95 **0.030 ms**, max 0.243 ms (the very first call runs ~0.9 ms while the regexes warm up). Each response reports its own measured `latency_ms` at three-decimal precision and the dashboard averages those values. The number is engine time only: the audit-row insert into Postgres is not included.
+- **Hardening for production** — set `REQUIRE_API_KEY=true`, set `CORS_ORIGINS` to your console domains, terminate TLS at the edge, and mint agent keys from the console (no display-only placeholder keys are seeded).
 
 ---
 

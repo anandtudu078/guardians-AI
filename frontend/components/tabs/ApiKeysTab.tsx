@@ -8,8 +8,17 @@ interface ApiKeysTabProps {
   isDark: boolean;
 }
 
+interface ApiKeyRecord {
+  id: string;
+  name: string;
+  key_prefix: string;
+  created_at: string;
+  last_used?: string;
+  secret_key?: string;
+}
+
 export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
-  const [apiKeys, setApiKeys] = useState<any[]>([]);
+  const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
   const [newKeyNameInput, setNewKeyNameInput] = useState('');
   const [showCreateKeyModal, setShowCreateKeyModal] = useState(false);
   const [newlyGeneratedKey, setNewlyGeneratedKey] = useState<string | null>(null);
@@ -23,7 +32,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setApiKeys(Array.isArray(data) ? data : []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load API keys:', err);
     }
   }, []);
@@ -48,8 +57,8 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
       setNewlyGeneratedKey(created.secret_key);
       setNewKeyNameInput('');
       setShowCreateKeyModal(false);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unable to reach Guardians Gateway');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Guardians Gateway');
     } finally {
       setLoading(false);
     }
@@ -60,8 +69,8 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
       const res = await guardiansSend(`/v1/keys/${id}`, 'DELETE');
       if (!res.ok) throw new Error(`Failed to revoke key (HTTP ${res.status})`);
       setApiKeys((prev) => prev.filter((k) => k.id !== id));
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Failed to revoke key');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to revoke key');
     }
   };
 

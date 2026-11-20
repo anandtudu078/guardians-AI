@@ -1,6 +1,0 @@
-{
-  "org_name": "Guardians AI Production",
-  "cluster_region": "ap-south-1 (Mumbai)",
-  "webhook_url": "https://hooks.slack.com/services/T00/B00/XX",
-  "retention_days": "90"
-}

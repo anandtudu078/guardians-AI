@@ -18,13 +18,24 @@ interface IntegrationsTabProps {
   onIntegrationsChange?: (integrations: Integration[]) => void;
 }
 
+const API_BASE_URL = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '');
+
+const DEFAULT_INTERCEPT_ENDPOINT = `${API_BASE_URL}/v1/intercept/`;
+
+function resolveEndpoint(endpoint?: string): string {
+  if (!endpoint) return DEFAULT_INTERCEPT_ENDPOINT;
+  return endpoint.replace(/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i, API_BASE_URL);
+}
+
 export default function IntegrationsTab({ isDark, onIntegrationsChange }: IntegrationsTabProps) {
   const [integrationsList, setIntegrationsList] = useState<Integration[]>([]);
   const [copiedIntegrationId, setCopiedIntegrationId] = useState<string | null>(null);
   const [showAddIntegrationModal, setShowAddIntegrationModal] = useState(false);
   const [newIntegrationName, setNewIntegrationName] = useState('');
   const [newIntegrationType, setNewIntegrationType] = useState('Custom Tool Agent');
-  const [newIntegrationEndpoint, setNewIntegrationEndpoint] = useState('http://127.0.0.1:8000/v1/intercept/');
+  const [newIntegrationEndpoint, setNewIntegrationEndpoint] = useState(DEFAULT_INTERCEPT_ENDPOINT);
   const [errorMsg, setErrorMsg] = useState('');
 
   const fetchIntegrations = useCallback(async () => {
@@ -33,7 +44,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setIntegrationsList(Array.isArray(data) ? data : []);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load integrations:', err);
     }
   }, []);
@@ -53,8 +64,8 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       if (!res.ok) throw new Error(`Failed to toggle listener (HTTP ${res.status})`);
       const updated = await res.json();
       setIntegrationsList((prev) => prev.map((item) => (item.id === id ? updated : item)));
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unable to update listener state');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update listener state');
     }
   };
 
@@ -68,7 +79,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       name: newIntegrationName.trim(),
       type: newIntegrationType.trim() || 'Custom Tool Agent',
       active: true,
-      endpoint: newIntegrationEndpoint.trim() || 'http://127.0.0.1:8000/v1/intercept/',
+      endpoint: newIntegrationEndpoint.trim() || DEFAULT_INTERCEPT_ENDPOINT,
     };
 
     try {
@@ -79,10 +90,10 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       setIntegrationsList((prev) => [saved, ...prev]);
       setNewIntegrationName('');
       setNewIntegrationType('Custom Tool Agent');
-      setNewIntegrationEndpoint('http://127.0.0.1:8000/v1/intercept/');
+      setNewIntegrationEndpoint(DEFAULT_INTERCEPT_ENDPOINT);
       setShowAddIntegrationModal(false);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unable to save integration');
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save integration');
     }
   };
 
@@ -156,7 +167,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
                   required
                   value={newIntegrationEndpoint}
                   onChange={(e) => setNewIntegrationEndpoint(e.target.value)}
-                  placeholder="http://127.0.0.1:8000/v1/intercept/"
+                  placeholder={DEFAULT_INTERCEPT_ENDPOINT}
                   className={`w-full border rounded-xl px-4 py-2 text-sm font-mono focus:outline-none ${
                     isDark
                       ? 'bg-black border-neutral-800 text-indigo-400 focus:border-neutral-600'
@@ -186,83 +197,86 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {integrationsList.map((item) => (
-            <div
-              key={item.id}
-              className={`border rounded-xl p-6 flex flex-col justify-between ${
-                isDark ? 'border-neutral-900 bg-black' : 'border-slate-200 bg-white shadow-sm'
-              }`}
-            >
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center space-x-3">
-                    <div
-                      className={`p-2 rounded-lg border ${
-                        isDark ? 'bg-neutral-900 border-neutral-800 text-emerald-400' : 'bg-slate-100 border-slate-200 text-emerald-600'
+          {integrationsList.map((item) => {
+            const displayEndpoint = resolveEndpoint(item.endpoint);
+            return (
+              <div
+                key={item.id}
+                className={`border rounded-xl p-6 flex flex-col justify-between ${
+                  isDark ? 'border-neutral-900 bg-black' : 'border-slate-200 bg-white shadow-sm'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center space-x-3">
+                      <div
+                        className={`p-2 rounded-lg border ${
+                          isDark ? 'bg-neutral-900 border-neutral-800 text-emerald-400' : 'bg-slate-100 border-slate-200 text-emerald-600'
+                        }`}
+                      >
+                        <Webhook className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h3 className="font-semibold text-sm">{item.name}</h3>
+                        <p className={`text-xs ${isDark ? 'text-neutral-500' : 'text-slate-400'}`}>{item.type}</p>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
+                        item.active ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-neutral-900 text-neutral-400 border-neutral-800'
                       }`}
                     >
-                      <Webhook className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h3 className="font-semibold text-sm">{item.name}</h3>
-                      <p className={`text-xs ${isDark ? 'text-neutral-500' : 'text-slate-400'}`}>{item.type}</p>
+                      {item.active ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1 mb-4">
+                    <label className="text-[10px] uppercase font-semibold text-neutral-500">Interceptor Endpoint</label>
+                    <div className="flex items-center space-x-2">
+                      <input
+                        type="text"
+                        readOnly
+                        value={displayEndpoint}
+                        className={`w-full text-xs font-mono px-3 py-2 rounded-lg border ${
+                          isDark ? 'bg-neutral-950 border-neutral-900 text-indigo-400' : 'bg-slate-50 border-slate-200 text-indigo-600'
+                        }`}
+                      />
+                      <button
+                        onClick={() => {
+                          navigator.clipboard.writeText(displayEndpoint);
+                          setCopiedIntegrationId(item.id);
+                          setTimeout(() => setCopiedIntegrationId(null), 2000);
+                        }}
+                        className={`p-2 rounded-lg border transition-colors ${
+                          isDark
+                            ? 'bg-neutral-900 border-neutral-800 hover:bg-neutral-800 text-slate-300'
+                            : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
+                        }`}
+                        title="Copy Endpoint"
+                      >
+                        {copiedIntegrationId === item.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
                     </div>
                   </div>
-                  <span
-                    className={`text-[10px] px-2 py-0.5 rounded-full border font-medium ${
-                      item.active ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-neutral-900 text-neutral-400 border-neutral-800'
+                </div>
+
+                <div className={`pt-4 border-t flex items-center justify-between ${isDark ? 'border-neutral-900' : 'border-slate-100'}`}>
+                  <span className="text-xs text-neutral-400">Listener Status</span>
+                  <button
+                    onClick={() => toggleIntegration(item.id)}
+                    className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
+                      item.active
+                        ? 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
+                        : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
                     }`}
                   >
-                    {item.active ? 'Active' : 'Inactive'}
-                  </span>
-                </div>
-
-                <div className="space-y-1 mb-4">
-                  <label className="text-[10px] uppercase font-semibold text-neutral-500">Interceptor Endpoint</label>
-                  <div className="flex items-center space-x-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={item.endpoint}
-                      className={`w-full text-xs font-mono px-3 py-2 rounded-lg border ${
-                        isDark ? 'bg-neutral-950 border-neutral-900 text-indigo-400' : 'bg-slate-50 border-slate-200 text-indigo-600'
-                      }`}
-                    />
-                    <button
-                      onClick={() => {
-                        navigator.clipboard.writeText(item.endpoint);
-                        setCopiedIntegrationId(item.id);
-                        setTimeout(() => setCopiedIntegrationId(null), 2000);
-                      }}
-                      className={`p-2 rounded-lg border transition-colors ${
-                        isDark
-                          ? 'bg-neutral-900 border-neutral-800 hover:bg-neutral-800 text-slate-300'
-                          : 'bg-white border-slate-200 hover:bg-slate-100 text-slate-700'
-                      }`}
-                      title="Copy Endpoint"
-                    >
-                      {copiedIntegrationId === item.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    </button>
-                  </div>
+                    <Power className="w-3.5 h-3.5" />
+                    <span>{item.active ? 'Disable Listener' : 'Enable Listener'}</span>
+                  </button>
                 </div>
               </div>
-
-              <div className={`pt-4 border-t flex items-center justify-between ${isDark ? 'border-neutral-900' : 'border-slate-100'}`}>
-                <span className="text-xs text-neutral-400">Listener Status</span>
-                <button
-                  onClick={() => toggleIntegration(item.id)}
-                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-                    item.active
-                      ? 'bg-red-500/10 text-red-400 border border-red-500/30 hover:bg-red-500/20'
-                      : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-500/20'
-                  }`}
-                >
-                  <Power className="w-3.5 h-3.5" />
-                  <span>{item.active ? 'Disable Listener' : 'Enable Listener'}</span>
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

@@ -7,8 +7,20 @@ interface AuditLogsTabProps {
   isDark?: boolean;
 }
 
+interface AuditLogRecord {
+  id?: string | number;
+  status?: string;
+  latency_ms?: number | string;
+  created_at?: string;
+  workflow_id?: string;
+  proposed_action?: string;
+  action_type?: string;
+  reason?: string;
+  risk_level?: string;
+}
+
 export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
 
@@ -32,9 +44,9 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
 
       setAuditLogs(logsArray);
       setError("");
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Failed to fetch audit logs:", err);
-      setError(err.message || "Failed to connect to Guardians Gateway");
+      setError(err instanceof Error ? err.message : "Failed to connect to Guardians Gateway");
     } finally {
       setLoading(false);
     }
@@ -85,7 +97,7 @@ export default function AuditLogsTab({ isDark = true }: AuditLogsTabProps) {
         {/* Error Banner */}
         {error && (
           <div className="bg-red-950/60 border border-red-800 text-red-200 px-4 py-3 rounded-xl text-xs">
-            ⚠️ {error} — Ensure FastAPI is running on port 8000.
+            ⚠️ {error}
           </div>
         )}
 

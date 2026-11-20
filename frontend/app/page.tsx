@@ -33,14 +33,14 @@ export default function Dashboard() {
     { id: 'webhook', name: 'Custom Generic Webhook', type: 'n8n / Make.com Node', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/' },
   ]);
 
-  const [nodes, setNodes, onNodesChange] = useNodesState([]);
-  const [edges, setEdges, onEdgesChange] = useEdgesState([]);
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
 
   // Authentication Session Guard
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) {
-        router.push('/login');
+        router.push('/welcome');
       } else {
         setUserEmail(session.user.email || 'Developer');
       }
@@ -48,7 +48,7 @@ export default function Dashboard() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session) {
-        router.push('/login');
+        router.push('/welcome');
       } else {
         setUserEmail(session?.user.email || 'Developer');
       }
@@ -197,7 +197,7 @@ export default function Dashboard() {
   };
 
   const onConnect = useCallback(
-    (params: Connection) => setEdges((eds: Edge[]) => addEdge({ ...params, animated: true }, eds)),
+    (params: Connection) => setEdges((eds) => addEdge({ ...params, animated: true }, eds)),
     [setEdges]
   );
 
