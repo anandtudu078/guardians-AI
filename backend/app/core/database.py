@@ -13,7 +13,14 @@ MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 engine = create_engine(
     str(settings.DATABASE_URL),
     echo=settings.SQL_ECHO,  # Opt-in SQL logging; off by default so production logs stay clean
-    pool_pre_ping=True
+    pool_pre_ping=True,
+    # Bound the handshake so /health answers 503 promptly instead of hanging
+    # when the database host is unreachable. libpq-only: SQLite rejects it.
+    connect_args=(
+        {"connect_timeout": 5}
+        if str(settings.DATABASE_URL).startswith("postgresql")
+        else {}
+    ),
 )
 
 def _apply_sql_migrations():
