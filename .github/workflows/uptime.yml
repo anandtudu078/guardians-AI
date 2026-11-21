@@ -1,0 +1,29 @@
+name: Uptime
+
+on:
+  schedule:
+    # Every 30 minutes; alarms on 503, timeouts, and cold-start hangs.
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+jobs:
+  health:
+    name: Probe deployed gateway
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check /health
+        env:
+          HEALTH_URL: https://guardians-udtl.onrender.com/health
+        run: |
+          for attempt in 1 2 3; do
+            code=$(curl -s -o health.json -w '%{http_code}' -m 45 "$HEALTH_URL" || true)
+            echo "attempt $attempt: HTTP $code"
+            cat health.json 2>/dev/null || true
+            echo
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::Gateway health probe failed after 3 attempts"
+          exit 1

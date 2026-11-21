@@ -3,8 +3,13 @@
   "private": true,
   "scripts": {
     "build": "npm --prefix frontend run build",
-    "dev": "npm --prefix frontend run dev",
+    "dev": "python scripts/dev.py dev",
     "start": "npm --prefix frontend run start",
-    "test": "npm --prefix frontend run test"
+    "test": "npm --prefix frontend run test",
+    "test:all": "python scripts/dev.py test",
+    "test:pg": "python scripts/dev.py test-pg",
+    "lint": "python scripts/dev.py lint",
+    "check": "python scripts/dev.py check",
+    "doctor": "python scripts/dev.py doctor"
   }
 }
