@@ -342,6 +342,9 @@ CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 | `GATEWAY_API_KEY` | yes | Control-plane admin key, sent as `x-api-key` by the console's server-side proxy and by any operator scripting the management endpoints directly (no default; must be present for settings to load). |
 | `REQUIRE_API_KEY` | no | `true` rejects `/v1/intercept/` calls without a valid `x-api-key`. Defaults to `false`. |
 | `CORS_ORIGINS` | no | Comma-separated browser origins allowed to call the gateway. Defaults to `http://localhost:3000,http://127.0.0.1:3000`; a wildcard disables credentialed CORS. |
+| `ENVIRONMENT` | no | `development` by default. `production` switches to JSON logs and refuses to start without `REQUIRE_API_KEY=true` and a real `GATEWAY_API_KEY`. |
+| `AUDIT_FAIL_CLOSED` | no | `false` by default: if the audit row cannot be written, the sanitized decision is still returned so the agent keeps running. Set `true` when compliance requires the call to fail instead. |
+| `RATE_LIMIT_PER_MINUTE` | no | Per-caller interception limit per minute, keyed by API key or client address. Defaults to `120`; `0` disables it. |
 
 ### 2. Run the FastAPI gateway
 
@@ -393,12 +396,14 @@ npm install
 npm run dev
 ```
 
-Or, from the repository root (frontend dependencies must already be installed):
+Or run both services with one command from the repository root:
 
 ```bash
-npm run dev      # npm --prefix frontend run dev
-npm run build    # npm --prefix frontend run build
+python scripts/dev.py dev     # FastAPI :8000 + Next.js :3000
+python scripts/dev.py doctor  # env files, toolchain versions, DB reachability
 ```
+
+`make dev` and `make doctor` delegate to the same runner when `make` is installed. `npm run dev` still starts only the console.
 
 - Control Room: `http://localhost:3000` (signed-out visitors are sent to `/welcome`)
 - Landing page & sandbox: `http://localhost:3000/welcome`
@@ -528,7 +533,15 @@ cd frontend
 npm test          # vitest run
 ```
 
-`.github/workflows/ci.yml` runs the backend suite on Python 3.12 and the frontend tests, typecheck, lint, and production build on every push to `main` and every pull request.
+`.github/workflows/ci.yml` runs ruff, the backend suite against PostgreSQL, and the frontend tests, typecheck, lint, and production build on every push to `main` and every pull request.
+
+To exercise the real PostgreSQL migrations (rather than the SQLite fallback the unit suite uses), start the compose database and run the smoke test:
+
+```bash
+python scripts/dev.py test-pg   # or: make test-pg
+```
+
+`python scripts/dev.py check` runs lint, typecheck, both suites, and a production build in one step; `CONTRIBUTING.md` documents every task.
 
 ---
 
@@ -580,7 +593,10 @@ CORS is controlled by `CORS_ORIGINS` and defaults to `http://localhost:3000,http
 - **Policy persistence** — policies live in the single-row `security_policies` table. The engine keeps an in-memory copy for the hot path and refreshes it from the table on every interception, so an update applies to all gateway replicas immediately.
 - **Console configuration** — settings (`gateway_settings`), integrations (`integration_targets`), API keys, and policies are database rows, not files. First startup seeds a default workspace, the four sample integrations, and default policies; the seed never overwrites existing rows. This is safe on serverless and ephemeral filesystems, where a file-backed store would silently reset on each deploy.
 - **Latency** — evaluation is in-process and LLM-free. Over 2,000 iterations of the hijacked-refund example, the measured cost is p50 **0.026 ms**, p95 **0.030 ms**, max 0.243 ms (the very first call runs ~0.9 ms while the regexes warm up). Each response reports its own measured `latency_ms` at three-decimal precision and the dashboard averages those values. The number is engine time only: the audit-row insert into Postgres is not included.
-- **Hardening for production** — set `REQUIRE_API_KEY=true`, set `CORS_ORIGINS` to your console domains, terminate TLS at the edge, and mint agent keys from the console (no display-only placeholder keys are seeded).
+- **Fail-open audit writes** — the interception decision is computed before the audit insert. If the insert fails, the gateway rolls back, logs the failure with the request ID, and still returns the sanitized decision so the agent keeps running. Set `AUDIT_FAIL_CLOSED=true` to return `503` instead. Audit-log reads always answer `503` during an outage rather than rendering an empty table.
+- **Rate limiting** — `/v1/intercept/` enforces `RATE_LIMIT_PER_MINUTE` per API key (or client address) with a one-minute sliding window in each process and answers `429` with `Retry-After`. Set it to `0` to disable, or put a shared limiter at the edge when running several replicas.
+- **Request IDs** — every response carries `x-request-id` (or echoes the caller's), and every log line includes it. `ENVIRONMENT=production` emits one JSON object per line.
+- **Hardening for production** — set `ENVIRONMENT=production` (which now refuses to start unless key enforcement is on), set `CORS_ORIGINS` to your console domains, terminate TLS at the edge, and mint agent keys from the console (no display-only placeholder keys are seeded).
 
 ---
 
