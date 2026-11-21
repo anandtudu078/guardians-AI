@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
+
 from sqlalchemy import Index
-from sqlmodel import SQLModel, Field, Column, JSON
+from sqlmodel import JSON, Column, Field, SQLModel
 
 
 def _utcnow() -> datetime:

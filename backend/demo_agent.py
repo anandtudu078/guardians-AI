@@ -1,4 +1,5 @@
 import os
+
 import requests
 
 GATEWAY_URL = "https://guardians-udtl.onrender.com/v1/intercept/"

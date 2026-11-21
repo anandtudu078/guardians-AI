@@ -1,17 +1,30 @@
-from fastapi import APIRouter, status, HTTPException, Depends, Header
-from sqlmodel import Session, select
-from typing import Optional, List
 import hashlib
-from app.schemas.agent import AgentActionPayload, InterceptResponse
-from app.services.rule_engine import rule_engine
+import logging
+from typing import List, Optional
+
+from app.api.v1.api_keys import verify_api_key
 from app.core.config import settings
 from app.core.database import get_session
-from app.models.db_models import ActionAuditLog
-from app.api.v1.api_keys import verify_api_key
+from app.core.rate_limit import enforce_rate_limit
 from app.core.security import require_admin_key
+from app.models.db_models import ActionAuditLog
+from app.schemas.agent import AgentActionPayload, InterceptResponse
 from app.services import config_store
+from app.services.rule_engine import rule_engine
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlmodel import Session, select
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Guardians Gateway"])
+
+
+def _safe_rollback(db: Session) -> None:
+    """Roll back without masking the error that triggered the rollback."""
+    try:
+        db.rollback()
+    except Exception:
+        logger.debug("Rollback after a failed transaction also failed", exc_info=True)
 
 
 def _derive_key_identifier(raw_key: Optional[str], verified_result: object) -> Optional[str]:
@@ -34,7 +47,8 @@ def _derive_key_identifier(raw_key: Optional[str], verified_result: object) -> O
 async def intercept_agent_action(
         payload: AgentActionPayload,
         db: Session = Depends(get_session),
-        x_api_key: Optional[str] = Header(None, alias="x-api-key")
+        x_api_key: Optional[str] = Header(None, alias="x-api-key"),
+        _rate_limit: None = Depends(enforce_rate_limit),
 ):
     """
     Intercept an autonomous agent's proposed action, validate its schema and API key,
@@ -66,9 +80,7 @@ async def intercept_agent_action(
         try:
             rule_engine.apply_policies(config_store.get_policies(db))
         except Exception as exc:
-            import logging
-
-            logging.getLogger(__name__).warning(
+            logger.warning(
                 "Could not refresh security policies from the database: %s", exc
             )
 
@@ -93,9 +105,24 @@ async def intercept_agent_action(
             reason=result["reason"],
             latency_ms=result["latency_ms"]
         )
-        db.add(audit_entry)
-        db.commit()
-        db.refresh(audit_entry)
+        try:
+            db.add(audit_entry)
+            db.commit()
+            db.refresh(audit_entry)
+        except Exception:
+            # The decision is already computed and safe to execute. Freezing the
+            # agent because the audit write failed would violate the zero-pause
+            # contract, so fail open unless the operator opted into strict mode.
+            _safe_rollback(db)
+            logger.exception(
+                "Audit persistence failed for workflow %s; returning the decision",
+                payload.workflow_id,
+            )
+            if settings.AUDIT_FAIL_CLOSED:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Audit log store is unavailable; refusing to continue.",
+                )
 
         # 6. Return the response matching our InterceptResponse schema
         return InterceptResponse(
@@ -110,13 +137,16 @@ async def intercept_agent_action(
         )
 
     except HTTPException as he:
-        db.rollback()
+        _safe_rollback(db)
         raise he
-    except Exception as e:
-        db.rollback()
+    except Exception:
+        _safe_rollback(db)
+        logger.exception(
+            "Unhandled error while intercepting workflow %s", payload.workflow_id
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Guardians Gateway Database Error: {str(e)}"
+            detail="Guardians Gateway encountered an internal error.",
         )
 
 
@@ -144,8 +174,9 @@ async def get_audit_logs(
         statement = statement.order_by(ActionAuditLog.created_at.desc()).limit(limit)
         logs = db.exec(statement).all()
         return logs
-    except Exception as e:
-        import logging
-
-        logging.getLogger(__name__).warning("Failed to fetch audit logs: %s", e)
-        return []
+    except Exception:
+        logger.exception("Failed to fetch audit logs")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Audit log store is unavailable.",
+        )

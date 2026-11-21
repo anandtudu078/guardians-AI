@@ -1,6 +1,6 @@
-import time
 import re
-from typing import Dict, Any, Tuple
+import time
+from typing import Any, Dict, Tuple
 
 
 class RuleEngine:

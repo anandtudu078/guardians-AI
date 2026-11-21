@@ -8,8 +8,8 @@ database behaviour, including the idempotent first-run seeding.
 import os
 
 import pytest
-from sqlmodel import Session, SQLModel, create_engine
 from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("GATEWAY_API_KEY", "test-admin-key")

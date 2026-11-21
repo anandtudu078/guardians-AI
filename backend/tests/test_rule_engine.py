@@ -10,7 +10,6 @@ import copy
 import time
 
 import pytest
-
 from app.services.rule_engine import RuleEngine
 
 

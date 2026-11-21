@@ -8,9 +8,8 @@ audit data) with the single admin key held in ``GATEWAY_API_KEY``.
 import secrets
 from typing import Optional
 
-from fastapi import Header, HTTPException, status
-
 from app.core.config import settings
+from fastapi import Header, HTTPException, status
 
 API_KEY_HEADER = "x-api-key"
 

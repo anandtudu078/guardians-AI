@@ -1,10 +1,10 @@
 import logging
 from pathlib import Path
 
-from sqlalchemy import text
-from sqlmodel import create_engine, SQLModel, Session
 from app.core.config import settings
 from app.services.config_store import seed_defaults
+from sqlalchemy import text
+from sqlmodel import Session, SQLModel, create_engine
 
 MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 
