@@ -10,6 +10,8 @@ export interface Integration {
   type: string;
   active: boolean;
   endpoint: string;
+  /** Destination the gateway POSTs sanitized payloads to when forward mode is on. */
+  forward_url?: string | null;
 }
 
 interface IntegrationsTabProps {
@@ -36,6 +38,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
   const [newIntegrationName, setNewIntegrationName] = useState('');
   const [newIntegrationType, setNewIntegrationType] = useState('Custom Tool Agent');
   const [newIntegrationEndpoint, setNewIntegrationEndpoint] = useState(DEFAULT_INTERCEPT_ENDPOINT);
+  const [newIntegrationForwardUrl, setNewIntegrationForwardUrl] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
   const fetchIntegrations = useCallback(async () => {
@@ -80,6 +83,10 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       type: newIntegrationType.trim() || 'Custom Tool Agent',
       active: true,
       endpoint: newIntegrationEndpoint.trim() || DEFAULT_INTERCEPT_ENDPOINT,
+      // Omitted entirely when blank so the gateway keeps any existing value.
+      ...(newIntegrationForwardUrl.trim()
+        ? { forward_url: newIntegrationForwardUrl.trim() }
+        : {}),
     };
 
     try {
@@ -91,6 +98,7 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
       setNewIntegrationName('');
       setNewIntegrationType('Custom Tool Agent');
       setNewIntegrationEndpoint(DEFAULT_INTERCEPT_ENDPOINT);
+      setNewIntegrationForwardUrl('');
       setShowAddIntegrationModal(false);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to save integration');
@@ -172,6 +180,22 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
                     isDark
                       ? 'bg-black border-neutral-800 text-indigo-400 focus:border-neutral-600'
                       : 'bg-white border-slate-300 text-indigo-600 focus:border-slate-500'
+                  }`}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase text-neutral-400 mb-1">
+                  Forward URL <span className="normal-case font-normal text-neutral-500">(optional, requires forward mode)</span>
+                </label>
+                <input
+                  type="text"
+                  value={newIntegrationForwardUrl}
+                  onChange={(e) => setNewIntegrationForwardUrl(e.target.value)}
+                  placeholder="https://your-connector.example.com/execute"
+                  className={`w-full border rounded-xl px-4 py-2 text-sm font-mono focus:outline-none ${
+                    isDark
+                      ? 'bg-black border-neutral-800 text-white placeholder-neutral-600 focus:border-neutral-600'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
                   }`}
                 />
               </div>
@@ -258,6 +282,15 @@ export default function IntegrationsTab({ isDark, onIntegrationsChange }: Integr
                       </button>
                     </div>
                   </div>
+
+                  {item.forward_url && (
+                    <div className="space-y-1 mb-4">
+                      <label className="text-[10px] uppercase font-semibold text-neutral-500">Forward Destination</label>
+                      <p className={`text-xs font-mono truncate ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
+                        {item.forward_url}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className={`pt-4 border-t flex items-center justify-between ${isDark ? 'border-neutral-900' : 'border-slate-100'}`}>

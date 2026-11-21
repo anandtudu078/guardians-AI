@@ -2,7 +2,11 @@ import os
 
 import requests
 
-GATEWAY_URL = "https://guardians-udtl.onrender.com/v1/intercept/"
+# Defaults to a local gateway: this script writes real audit rows, so pointing it
+# at a deployed gateway must be an explicit choice, not an accident.
+GATEWAY_URL = os.getenv("GATEWAY_URL", "http://127.0.0.1:8000/v1/intercept/")
+
+DEPLOYED_GATEWAY_URL = "https://guardians-udtl.onrender.com/v1/intercept/"
 
 # Uses your environment variable if set, otherwise falls back to your test key
 API_KEY = os.getenv("GUARDIANS_API_KEY")

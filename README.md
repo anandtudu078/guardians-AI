@@ -275,15 +275,24 @@ guardians/
 │   │   │   └── intercept.py            # Earlier request schema kept for compatibility
 │   │   └── services/
 │   │       ├── rule_engine.py          # Deterministic sanitizer + in-memory policy state
-│   │       └── config_store.py         # DB-backed settings, integrations, keys, policies
-│   ├── migrations/
-│   │   └── 001_add_api_key_id_and_indexes.sql
+│   │       ├── config_store.py         # DB-backed settings, integrations, keys, policies
+│   │       ├── retention.py            # Deletes audit rows outside the retention window
+│   │       ├── alerting.py             # Best-effort webhook for high/critical outcomes
+│   │       └── forwarding.py           # Opt-in, allowlisted execution of sanitized payloads
+│   ├── migrations/                     # Alembic root
+│   │   ├── env.py
+│   │   └── versions/                   # Baseline + additive revisions
 │   ├── tests/
 │   │   ├── test_rule_engine.py         # Sanitizer, threshold, toggle, latency tests
 │   │   ├── test_intercept_auth.py      # Key enforcement + settings auth
 │   │   ├── test_control_plane_auth.py  # Admin-key coverage for every control-plane route
 │   │   ├── test_config_store.py        # Seeding + CRUD against the database store
-│   │   └── test_migrations.py          # Migration packaging smoke test
+│   │   ├── test_reliability.py         # Fail-open audit writes, rate limiting, error hygiene
+│   │   ├── test_retention.py           # Retention window parsing and purge
+│   │   ├── test_alerting.py            # Webhook selection, body, and failure handling
+│   │   ├── test_forwarding.py          # Flag, allowlist, and scheme guards
+│   │   ├── test_migrations.py          # Alembic revision chain
+│   │   └── test_postgres_smoke.py      # Real-Postgres migrations (opt-in)
 │   ├── demo_agent.py                   # Four-scenario simulation client
 │   ├── pytest.ini
 │   ├── runtime.txt                     # Python 3.12.7 for Render
@@ -345,6 +354,12 @@ CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 | `ENVIRONMENT` | no | `development` by default. `production` switches to JSON logs and refuses to start without `REQUIRE_API_KEY=true` and a real `GATEWAY_API_KEY`. |
 | `AUDIT_FAIL_CLOSED` | no | `false` by default: if the audit row cannot be written, the sanitized decision is still returned so the agent keeps running. Set `true` when compliance requires the call to fail instead. |
 | `RATE_LIMIT_PER_MINUTE` | no | Per-caller interception limit per minute, keyed by API key or client address. Defaults to `120`; `0` disables it. |
+| `ALERT_WEBHOOK_TIMEOUT_SECONDS` | no | How long a webhook delivery may block its worker thread. Defaults to `5`. |
+| `RETENTION_SWEEP_ENABLED` | no | Delete audit rows older than the console's `retention_days` on a timer. Defaults to `true`. |
+| `RETENTION_SWEEP_INTERVAL_MINUTES` | no | How often the retention sweep runs. Defaults to `60`. |
+| `FORWARD_MODE_ENABLED` | no | Opt in to POSTing the sanitized payload to a connector's `forward_url`. Defaults to `false`, which keeps the gateway a pure decision point. |
+| `FORWARD_ALLOWED_HOSTS` | no | Comma-separated allowlist of forward destinations. Required when forward mode is on, in production, and for any useful deployment: an empty list refuses every forward. |
+| `FORWARD_TIMEOUT_SECONDS` | no | Timeout for a forward request. Defaults to `10`. |
 
 ### 2. Run the FastAPI gateway
 
@@ -361,7 +376,8 @@ uvicorn app.main:app --reload
 - Gateway: `http://127.0.0.1:8000`
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - `GET /health` executes `SELECT 1` and returns `503` when the database is unreachable.
-- The `action_audit_logs` table is created automatically on startup, then checked-in SQL migrations in `backend/migrations/` are applied. If the database is temporarily unreachable, startup logs the error and keeps the server up; `/health` reports unhealthy until connectivity returns.
+- The `action_audit_logs` table is created automatically on startup, then Alembic revisions in `backend/migrations/versions/` are applied. If the database is temporarily unreachable, startup logs the error and keeps the server up; `/health` reports unhealthy until connectivity returns.
+- To add a schema change, generate a revision with `alembic revision --autogenerate -m "..."` (or write one by hand) and commit it under `backend/migrations/versions/`. Revisions run on every startup, in order, exactly once per database.
 
 ### 3. Configure the frontend
 
@@ -483,8 +499,9 @@ curl -X POST "http://127.0.0.1:8000/v1/intercept/" \
 | `workflow_id` | string | Echo of the request's workflow ID. |
 | `action` | string | Echo of `proposed_action`. |
 | `sanitized_parameters` | object | The rewritten parameters the agent should execute. Also persisted on the audit row. |
-| `latency_ms` | number | Measured in-process evaluation time, three-decimal precision. Excludes the audit insert. |
+| `latency_ms` | number | Measured in-process rule-engine time, three-decimal precision. Excludes the audit insert, alert delivery, and any forward request, so it understates end-to-end request time. |
 | `execution` | string | Human-readable outcome hint for the agent runtime. |
+| `forwarded_to` | string \| null | Set only when forward mode executed the sanitized payload against a connector. |
 
 **Response statuses**
 
@@ -504,10 +521,14 @@ curl -X POST "http://127.0.0.1:8000/v1/intercept/" \
 3. Hijacked prompt with a $25,000 refund → directive neutralized, amount capped
 4. Rogue bulk delete (`bulk_delete_users`) → converted to `dry_run` / `soft_delete_only`
 
-The script targets the deployed gateway (`https://guardians-udtl.onrender.com/v1/intercept/`) via its `GATEWAY_URL` constant. For local runs, change that constant to `http://127.0.0.1:8000/v1/intercept/`.
+It targets `http://127.0.0.1:8000/v1/intercept/` by default. The script writes real audit rows, so aiming it at a deployed gateway is an explicit choice: set `GATEWAY_URL` to `https://guardians-udtl.onrender.com/v1/intercept/` (or your own host) when you want that.
 
 ```bash
 # with the gateway running
+GUARDIANS_API_KEY=gkey_live_... python backend/demo_agent.py
+
+# against a deployment
+GATEWAY_URL=https://guardians-udtl.onrender.com/v1/intercept/ \
 GUARDIANS_API_KEY=gkey_live_... python backend/demo_agent.py
 ```
 
@@ -517,7 +538,7 @@ Set `GUARDIANS_API_KEY` to a real `gkey_live_...` token when key enforcement is 
 
 ## Testing
 
-The rule engine has a behavioural pytest suite at `backend/tests/test_rule_engine.py`. It covers the benign path, prompt-injection neutralization, email/card redaction, the financial cap, destructive-action downgrades, recursive nested structures, input immutability, disabled toggles, and the measured-latency regression.
+The backend suite covers the rule engine (benign path, prompt-injection neutralization, email/card redaction, the financial cap, destructive-action downgrades, recursive nested structures, input immutability, disabled toggles, and the measured-latency regression), the control plane's authorization, the database-backed config store, the fail-open audit path and rate limiter, retention, alerting, forward-mode guards, and the Alembic revision chain.
 
 ```bash
 cd backend
@@ -587,7 +608,10 @@ CORS is controlled by `CORS_ORIGINS` and defaults to `http://localhost:3000,http
 ## Data, Persistence & Security Notes
 
 - **Audit trail** — `action_audit_logs` stores workflow ID, proposed action, the *sanitized* parameter snapshot, status, risk level, reason, measured latency, a timezone-aware UTC timestamp, and `api_key_id`. Rows are append-only from the application's perspective. Two composite indexes support the console's queries: `(api_key_id, created_at)` and `(workflow_id, created_at)`.
-- **Schema migrations** — startup runs `create_all` and then every idempotent `.sql` file in `backend/migrations/` against Postgres, so older databases gain the `api_key_id` column and indexes without a manual step. For managed deployments you can also run the SQL directly before starting the service.
+- **Schema migrations** — startup runs `create_all` (so a fresh database has every table) and then `alembic upgrade head`. The baseline revision is idempotent, so adopting Alembic against a database created by the old SQL runner applies cleanly and records its revision; each later revision runs exactly once. Downgrades exist for additive changes.
+- **Retention** — the console's `retention_days` setting is enforced. A sweep runs at startup and then every `RETENTION_SWEEP_INTERVAL_MINUTES`, deleting audit rows older than the window. Malformed values fall back to `90` days rather than disabling the sweep.
+- **Alerting** — `high` and `critical` outcomes are POSTed to the settings `webhook_url`. Delivery happens off the request thread, carries no interception parameters, and never fails the agent's request; a dead webhook is logged and dropped.
+- **Forward mode** — off by default. When enabled, an agent that names an active connector via `agent_metadata.integration_id` causes the gateway to POST the *sanitized* payload to that connector's `forward_url`. Three guards apply: the feature flag, the `FORWARD_ALLOWED_HOSTS` allowlist, and HTTPS for any non-loopback destination. Refusals are logged and skipped, never raised.
 - **Key attribution** — `api_key_id` is derived from the presented agent key. When the key lookup yields a record ID it is stored directly; otherwise the gateway writes a deterministic `prefix_sha256` fingerprint. A rejected key never reaches the audit insert.
 - **Key storage** — raw keys are never stored. The `gateway_api_keys` table holds an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp. Last use is refreshed on every verified interception. Deleting a record revokes the key immediately.
 - **Policy persistence** — policies live in the single-row `security_policies` table. The engine keeps an in-memory copy for the hot path and refreshes it from the table on every interception, so an update applies to all gateway replicas immediately.
