@@ -1,6 +1,7 @@
+import asyncio
 import hashlib
 import logging
-from typing import List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set
 
 from app.api.v1.api_keys import verify_api_key
 from app.core.config import settings
@@ -9,7 +10,7 @@ from app.core.rate_limit import enforce_rate_limit
 from app.core.security import require_admin_key
 from app.models.db_models import ActionAuditLog
 from app.schemas.agent import AgentActionPayload, InterceptResponse
-from app.services import config_store
+from app.services import alerting, config_store, forwarding
 from app.services.rule_engine import rule_engine
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlmodel import Session, select
@@ -17,6 +18,88 @@ from sqlmodel import Session, select
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Guardians Gateway"])
+
+# Alerts must not delay the response, but the tasks must stay referenced until
+# they finish or the event loop may garbage-collect them mid-flight.
+_background_tasks: Set[asyncio.Task] = set()
+
+
+def _fire_and_forget(func: Callable[..., Any], *args: Any) -> None:
+    """Run a blocking side effect off the request thread, ignoring failures."""
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # Called outside an event loop (unit tests); there is nowhere to schedule.
+        logger.debug("No running event loop; skipping background call to %s", func)
+        return
+
+    task = loop.create_task(asyncio.to_thread(func, *args))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+def _requested_integration(db: Session, payload: AgentActionPayload) -> Optional[Dict[str, Any]]:
+    """Resolve ``agent_metadata.integration_id`` to an active connector."""
+    metadata = payload.agent_metadata or {}
+    integration_id = metadata.get("integration_id")
+    if not integration_id:
+        return None
+
+    try:
+        integration = config_store.get_integration(db, str(integration_id))
+    except Exception:
+        logger.warning("Could not look up integration %s", integration_id, exc_info=True)
+        return None
+
+    if not integration or not integration.get("active"):
+        return None
+    return integration
+
+
+def _forward_if_requested(
+    db: Session, payload: AgentActionPayload, sanitized: Dict[str, Any]
+) -> Optional[str]:
+    """Forward the sanitized payload when the operator opted in. Never raises."""
+    if not settings.FORWARD_MODE_ENABLED:
+        return None
+
+    integration = _requested_integration(db, payload)
+    if integration is None:
+        return None
+
+    result = forwarding.forward_sanitized_payload(
+        integration.get("forward_url"),
+        {
+            "workflow_id": payload.workflow_id,
+            "action": payload.proposed_action,
+            "sanitized_parameters": sanitized,
+        },
+    )
+    return result.target if result.forwarded else None
+
+
+def _alert_if_needed(
+    db: Session, payload: AgentActionPayload, outcome: Dict[str, Any], api_key_id: Optional[str]
+) -> None:
+    """Notify the configured webhook about high/critical outcomes."""
+    risk_level = outcome.get("risk_level", "")
+    if not alerting.should_alert(risk_level):
+        return
+
+    try:
+        webhook_url = config_store.get_settings(db).get("webhook_url")
+    except Exception:
+        logger.warning("Could not read the alert webhook setting", exc_info=True)
+        return
+
+    body = alerting.build_payload(
+        workflow_id=payload.workflow_id,
+        action=payload.proposed_action,
+        risk_level=risk_level,
+        reason=outcome.get("reason", ""),
+        api_key_id=api_key_id,
+    )
+    _fire_and_forget(alerting.deliver, webhook_url, body)
 
 
 def _safe_rollback(db: Session) -> None:
@@ -124,7 +207,12 @@ async def intercept_agent_action(
                     detail="Audit log store is unavailable; refusing to continue.",
                 )
 
-        # 6. Return the response matching our InterceptResponse schema
+        # 6. Side effects that must never fail the request: optional execution of
+        # the sanitized payload, and alerting on high/critical outcomes.
+        forwarded_to = _forward_if_requested(db, payload, sanitized_params)
+        _alert_if_needed(db, payload, result, resolved_key_id)
+
+        # 7. Return the response matching our InterceptResponse schema
         return InterceptResponse(
             status=result["status"],
             risk_level=result["risk_level"],
@@ -133,7 +221,8 @@ async def intercept_agent_action(
             action=payload.proposed_action,
             sanitized_parameters=sanitized_params,
             latency_ms=result["latency_ms"],
-            execution=execution_detail
+            execution=execution_detail,
+            forwarded_to=forwarded_to,
         )
 
     except HTTPException as he:

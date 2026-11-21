@@ -40,3 +40,7 @@ class InterceptResponse(BaseModel):
     )
     latency_ms: float = Field(..., description="Time taken by the gateway to evaluate the rule in milliseconds.")
     execution: Optional[str] = Field(default=None, description="Details on state saving or execution routing.")
+    forwarded_to: Optional[str] = Field(
+        default=None,
+        description="Connector URL the sanitized payload was POSTed to, when forward mode is enabled and succeeded.",
+    )

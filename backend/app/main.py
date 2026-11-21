@@ -1,6 +1,7 @@
+import asyncio
 import logging
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,6 +14,7 @@ from app.api.v1.endpoints import intercept
 from app.core.config import settings
 from app.core.database import engine, init_db  # Import our database initializer
 from app.core.logging import configure_logging, request_id_ctx
+from app.core.scheduler import retention_loop
 
 
 @asynccontextmanager
@@ -27,7 +29,18 @@ async def lifespan(app: FastAPI):
         logging.getLogger(__name__).exception(
             "Database initialization failed at startup; continuing without it: %s", exc
         )
-    yield
+
+    retention_task = None
+    if settings.RETENTION_SWEEP_ENABLED:
+        retention_task = asyncio.create_task(retention_loop())
+
+    try:
+        yield
+    finally:
+        if retention_task is not None:
+            retention_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await retention_task
 
 
 app = FastAPI(

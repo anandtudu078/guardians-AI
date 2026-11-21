@@ -1,3 +1,5 @@
+from typing import Optional
+
 from app.core.database import get_session
 from app.core.security import require_admin_key
 from app.services import config_store
@@ -18,6 +20,8 @@ class IntegrationCreate(BaseModel):
     type: str
     active: bool = True
     endpoint: str
+    # Only used when FORWARD_MODE_ENABLED is on and the host is allowlisted.
+    forward_url: Optional[str] = None
 
 
 @router.get("/")
@@ -29,7 +33,7 @@ async def list_integrations(db: Session = Depends(get_session)):
 async def add_integration(
     payload: IntegrationCreate, db: Session = Depends(get_session)
 ):
-    return config_store.upsert_integration(db, payload.model_dump())
+    return config_store.upsert_integration(db, payload.model_dump(exclude_unset=True))
 
 
 @router.patch("/{integration_id}/toggle")
