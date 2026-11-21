@@ -1,7 +1,8 @@
 from datetime import datetime, timezone
-from typing import Optional, Dict, Any
+from typing import Any, Dict, Optional
+
 from sqlalchemy import Index
-from sqlmodel import SQLModel, Field, Column, JSON
+from sqlmodel import JSON, Column, Field, SQLModel
 
 
 def _utcnow() -> datetime:
@@ -83,7 +84,11 @@ class IntegrationTarget(SQLModel, table=True):
     name: str
     type: str
     active: bool = Field(default=True)
-    endpoint: str
+    endpoint: str = Field(description="Intercept URL agents call for this connector")
+    forward_url: Optional[str] = Field(
+        default=None,
+        description="Destination the gateway POSTs the sanitized payload to, when forward mode is on",
+    )
     sort_order: int = Field(default=0, description="Ordering tie-breaker for seeded rows")
     created_at: datetime = Field(default_factory=_utcnow)
     updated_at: datetime = Field(default_factory=_utcnow)

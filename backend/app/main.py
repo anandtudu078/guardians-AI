@@ -1,31 +1,46 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+import uuid
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
-from app.core.config import settings
-from app.api.v1.endpoints import intercept
-from app.core.database import engine, init_db  # Import our database initializer
-from app.models.db_models import ActionAuditLog  # Import models so SQLModel registers them
-from app.api.v1 import policies, api_keys, integrations
+
+from app.api.v1 import api_keys, integrations, policies
 from app.api.v1 import settings as settings_router
+from app.api.v1.endpoints import intercept
+from app.core.config import settings
+from app.core.database import engine, init_db  # Import our database initializer
+from app.core.logging import configure_logging, request_id_ctx
+from app.core.scheduler import retention_loop
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    configure_logging(settings.ENVIRONMENT)
     try:
         init_db()
     except Exception as exc:
         # Don't block the server from starting if the database is temporarily
         # unreachable (e.g. misconfigured host/network on first deploy). /health
         # will report unhealthy until connectivity is restored.
-        import logging
-
         logging.getLogger(__name__).exception(
             "Database initialization failed at startup; continuing without it: %s", exc
         )
-    yield
+
+    retention_task = None
+    if settings.RETENTION_SWEEP_ENABLED:
+        retention_task = asyncio.create_task(retention_loop())
+
+    try:
+        yield
+    finally:
+        if retention_task is not None:
+            retention_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await retention_task
 
 
 app = FastAPI(
@@ -35,6 +50,19 @@ app = FastAPI(
     redoc_url="/redoc",
     lifespan=lifespan,
 )
+
+@app.middleware("http")
+async def attach_request_id(request: Request, call_next):
+    """Correlate every log line and response with a single request."""
+    request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+    token = request_id_ctx.set(request_id)
+    try:
+        response = await call_next(request)
+        response.headers["x-request-id"] = request_id
+        return response
+    finally:
+        request_id_ctx.reset(token)
+
 
 CORS_ORIGINS = [
     origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()

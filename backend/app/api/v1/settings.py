@@ -1,10 +1,9 @@
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from sqlmodel import Session
-
 from app.core.database import get_session
 from app.core.security import require_admin_key
 from app.services import config_store
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from sqlmodel import Session
 
 router = APIRouter(prefix="/v1/settings", tags=["Settings"])
 

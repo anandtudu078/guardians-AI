@@ -140,7 +140,16 @@ def _integration_to_dict(item: IntegrationTarget) -> Dict[str, Any]:
         "type": item.type,
         "active": item.active,
         "endpoint": item.endpoint,
+        "forward_url": item.forward_url,
     }
+
+
+def get_integration(
+    session: Session, integration_id: str
+) -> Optional[Dict[str, Any]]:
+    """Look up a single connector, used by forward mode and the API."""
+    record = session.get(IntegrationTarget, integration_id)
+    return _integration_to_dict(record) if record is not None else None
 
 
 def list_integrations(session: Session) -> List[Dict[str, Any]]:
@@ -167,6 +176,7 @@ def upsert_integration(session: Session, data: Dict[str, Any]) -> Dict[str, Any]
             type=data["type"],
             active=bool(data.get("active", True)),
             endpoint=data["endpoint"],
+            forward_url=data.get("forward_url") or None,
             sort_order=(lowest - 1) if lowest is not None else 0,
         )
     else:
@@ -174,6 +184,10 @@ def upsert_integration(session: Session, data: Dict[str, Any]) -> Dict[str, Any]
         record.type = data["type"]
         record.active = bool(data.get("active", True))
         record.endpoint = data["endpoint"]
+        # Only touch forward_url when the caller supplied it, so saving a
+        # connector from the console does not silently clear its destination.
+        if "forward_url" in data:
+            record.forward_url = data["forward_url"] or None
     record.updated_at = _now()
     session.add(record)
     session.commit()

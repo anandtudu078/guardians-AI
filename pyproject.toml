@@ -1,5 +1,15 @@
+# Runtime dependencies are pinned in backend/requirements.txt; this file holds
+# repository-wide tooling configuration.
+
 [project]
 name = "guardians"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = []
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["migrations", ".venv"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

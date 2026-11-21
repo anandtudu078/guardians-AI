@@ -8,8 +8,8 @@ database behaviour, including the idempotent first-run seeding.
 import os
 
 import pytest
-from sqlmodel import Session, SQLModel, create_engine
 from sqlalchemy.pool import StaticPool
+from sqlmodel import Session, SQLModel, create_engine
 
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("GATEWAY_API_KEY", "test-admin-key")
@@ -122,6 +122,38 @@ def test_integrations_upsert_and_toggle(session):
     assert listed[0]["name"] == "Linear (prod)"
 
     assert config_store.toggle_integration(session, "missing") is None
+
+
+def test_forward_url_round_trips_and_survives_unrelated_saves(session):
+    saved = config_store.upsert_integration(
+        session,
+        {
+            "id": "erp",
+            "name": "ERP",
+            "type": "Back Office",
+            "active": True,
+            "endpoint": "https://erp.example.com/intercept",
+            "forward_url": "https://erp.example.com/execute",
+        },
+    )
+    assert saved["forward_url"] == "https://erp.example.com/execute"
+
+    # The console saves connectors without the field; that must not clear it.
+    config_store.upsert_integration(
+        session,
+        {
+            "id": "erp",
+            "name": "ERP (renamed)",
+            "type": "Back Office",
+            "active": True,
+            "endpoint": "https://erp.example.com/intercept",
+        },
+    )
+
+    assert config_store.get_integration(session, "erp")["forward_url"] == (
+        "https://erp.example.com/execute"
+    )
+    assert config_store.get_integration(session, "missing") is None
 
 
 def test_policies_are_persisted_and_applied_to_the_rule_engine(session):
