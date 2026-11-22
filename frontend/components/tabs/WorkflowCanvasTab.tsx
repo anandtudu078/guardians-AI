@@ -207,7 +207,7 @@ export default function WorkflowCanvasTab({
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
         fitView
-        colorMode={isDark ? 'dark' : 'light'}
+        forceColorMode={isDark ? 'dark' : 'light'}
       >
         <Controls
           className={`${
