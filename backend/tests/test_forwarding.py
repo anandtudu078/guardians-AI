@@ -5,7 +5,9 @@ destination is trusted. These tests pin every guard: the feature flag, the host
 allowlist, and the plaintext-HTTP restriction.
 """
 
+import asyncio
 import os
+import threading
 
 import pytest
 import requests
@@ -13,7 +15,9 @@ import requests
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("GATEWAY_API_KEY", "test-admin-key")
 
+from app.api.v1.endpoints import intercept as intercept_endpoint  # noqa: E402
 from app.core.config import settings  # noqa: E402
+from app.schemas.agent import AgentActionPayload  # noqa: E402
 from app.services import forwarding  # noqa: E402
 
 
@@ -130,6 +134,41 @@ def test_connector_http_errors_are_not_treated_as_success(monkeypatch):
 
     assert result.forwarded is False
     assert result.status_code == 502
+
+
+def test_forwarding_runs_off_the_event_loop(monkeypatch):
+    """A blocking connector call must not run on the event loop thread."""
+    monkeypatch.setattr(settings, "FORWARD_MODE_ENABLED", True)
+    monkeypatch.setattr(
+        intercept_endpoint,
+        "_requested_integration",
+        lambda _db, _payload: {
+            "active": True,
+            "forward_url": "https://connector.example.com/hook",
+        },
+    )
+    observed = {}
+
+    def fake_forward(url, payload):
+        observed["thread"] = threading.current_thread()
+        observed["url"] = url
+        observed["payload"] = payload
+        return forwarding.ForwardResult(forwarded=True, target=url)
+
+    monkeypatch.setattr(forwarding, "forward_sanitized_payload", fake_forward)
+
+    payload = AgentActionPayload(
+        workflow_id="wf-forward",
+        proposed_action="issue_refund",
+        parameters={"amount": 5000},
+    )
+    target = asyncio.run(
+        intercept_endpoint._forward_if_requested(None, payload, {"amount": 5000})
+    )
+
+    assert target == "https://connector.example.com/hook"
+    assert observed["thread"] is not threading.main_thread()
+    assert observed["payload"]["workflow_id"] == "wf-forward"
 
 
 def test_production_refuses_forwarding_without_an_allowlist():
