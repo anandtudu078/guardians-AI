@@ -34,6 +34,8 @@ def test_seeding_matches_the_previous_file_defaults(session):
     settings = config_store.get_settings(session)
     assert settings["org_name"] == "Guardians AI Production"
     assert settings["retention_days"] == "90"
+    # Alerting is opt-in: a fresh install must not POST to a placeholder URL.
+    assert settings["webhook_url"] == ""
 
     integrations = config_store.list_integrations(session)
     assert [item["id"] for item in integrations] == [
@@ -97,6 +99,29 @@ def test_key_usage_timestamp_is_recorded(session):
     config_store.touch_api_key(session, stored)
 
     assert "UTC" in stored.last_used
+
+
+def test_key_usage_is_only_written_once_per_minute(session, monkeypatch):
+    from datetime import datetime, timezone
+
+    created = config_store.create_api_key(session, "agent")
+    stored = config_store.verify_api_key_hash(session, created["secret_key"])
+    commits = {"count": 0}
+    real_commit = session.commit
+
+    def counting_commit():
+        commits["count"] += 1
+        return real_commit()
+
+    monkeypatch.setattr(session, "commit", counting_commit)
+    moment = datetime(2026, 1, 1, 12, 0, 30, tzinfo=timezone.utc)
+
+    config_store.touch_api_key(session, stored, now=moment)
+    first = stored.last_used
+    config_store.touch_api_key(session, stored, now=moment)
+
+    assert stored.last_used == first
+    assert commits["count"] == 1
 
 
 def test_integrations_upsert_and_toggle(session):

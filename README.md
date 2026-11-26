@@ -538,7 +538,7 @@ Set `GUARDIANS_API_KEY` to a real `gkey_live_...` token when key enforcement is 
 
 ## Testing
 
-The backend suite covers the rule engine (benign path, prompt-injection neutralization, email/card redaction, the financial cap, destructive-action downgrades, recursive nested structures, input immutability, disabled toggles, and the measured-latency regression), the control plane's authorization, the database-backed config store, the fail-open audit path and rate limiter, retention, alerting, forward-mode guards, and the Alembic revision chain.
+The backend suite covers the rule engine (benign path, prompt-injection neutralization, email/card redaction, the financial cap, destructive-action downgrades, recursive nested structures, input immutability, disabled toggles, and the measured-latency regression), the public intercept contract end-to-end, the control plane's authorization, the database-backed config store, the fail-open audit path and rate limiter, retention, alerting, forward-mode guards, and the Alembic revision chain.
 
 ```bash
 cd backend
@@ -547,7 +547,7 @@ pytest
 
 `pytest.ini` adds the backend directory to `pythonpath` and limits discovery to `tests/`, so no environment variables are needed for these tests — they exercise `RuleEngine` directly.
 
-The console's server-side proxy has a Vitest suite at `frontend/__tests__/guardians-proxy.test.ts` covering every authorization branch (missing session, invalid token, non-operator, allowlist, `app_metadata.role`, missing admin key, unreachable gateway) plus method/body/query forwarding.
+The console's server-side proxy has a Vitest suite at `frontend/__tests__/guardians-proxy.test.ts` covering every authorization branch (missing session, invalid token, non-operator, allowlist, `app_metadata.role`, missing admin key, unreachable gateway) plus method/body/query forwarding. `frontend/__tests__/tabs-smoke.test.tsx` renders all six control-room panels against a mocked control plane so a broken import or render path fails CI.
 
 ```bash
 cd frontend

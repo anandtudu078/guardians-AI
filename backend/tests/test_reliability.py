@@ -139,6 +139,21 @@ def test_rate_limiter_tracks_identities_and_expires_entries():
     assert limiter.hit("agent-a", now=161.0) is None
 
 
+def test_rate_limiter_prunes_idle_identities():
+    """A public endpoint must not grow the identity map forever."""
+    from app.core.rate_limit import MAX_TRACKED_IDENTITIES
+
+    limiter = SlidingWindowRateLimiter(limit_per_minute=5)
+    for index in range(MAX_TRACKED_IDENTITIES + 50):
+        limiter.hit(f"203.0.113.{index}", now=100.0)
+
+    # A later request sweeps identities whose window has already expired.
+    limiter.hit("fresh-caller", now=1000.0)
+
+    assert len(limiter._events) < MAX_TRACKED_IDENTITIES
+    assert "fresh-caller" in limiter._events
+
+
 def test_rate_limit_dependency_returns_429_with_retry_after(monkeypatch):
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", 1)
     from app.core import rate_limit

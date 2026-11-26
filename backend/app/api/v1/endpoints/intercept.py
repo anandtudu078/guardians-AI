@@ -56,10 +56,15 @@ def _requested_integration(db: Session, payload: AgentActionPayload) -> Optional
     return integration
 
 
-def _forward_if_requested(
+async def _forward_if_requested(
     db: Session, payload: AgentActionPayload, sanitized: Dict[str, Any]
 ) -> Optional[str]:
-    """Forward the sanitized payload when the operator opted in. Never raises."""
+    """Forward the sanitized payload when the operator opted in. Never raises.
+
+    The connector call is blocking (``requests``), so run it in a worker thread:
+    doing it inline would freeze the event loop for every other agent for the
+    duration of ``FORWARD_TIMEOUT_SECONDS``.
+    """
     if not settings.FORWARD_MODE_ENABLED:
         return None
 
@@ -67,7 +72,8 @@ def _forward_if_requested(
     if integration is None:
         return None
 
-    result = forwarding.forward_sanitized_payload(
+    result = await asyncio.to_thread(
+        forwarding.forward_sanitized_payload,
         integration.get("forward_url"),
         {
             "workflow_id": payload.workflow_id,
@@ -209,7 +215,7 @@ async def intercept_agent_action(
 
         # 6. Side effects that must never fail the request: optional execution of
         # the sanitized payload, and alerting on high/critical outcomes.
-        forwarded_to = _forward_if_requested(db, payload, sanitized_params)
+        forwarded_to = await _forward_if_requested(db, payload, sanitized_params)
         _alert_if_needed(db, payload, result, resolved_key_id)
 
         # 7. Return the response matching our InterceptResponse schema

@@ -20,6 +20,11 @@ from fastapi import Header, HTTPException, Request, status
 
 WINDOW_SECONDS = 60
 
+# Identities are tracked in memory, so a public endpoint with many distinct
+# callers would grow the map forever. When it exceeds this size, idle entries
+# (no requests inside the current window) are swept on the next hit.
+MAX_TRACKED_IDENTITIES = 1024
+
 
 class SlidingWindowRateLimiter:
     """Tracks request timestamps per identity inside a rolling window."""
@@ -35,7 +40,10 @@ class SlidingWindowRateLimiter:
         cutoff = now - WINDOW_SECONDS
 
         with self._lock:
-            events = self._events.setdefault(identity, deque())
+            events = self._events.get(identity)
+            if events is None:
+                events = deque()
+                self._events[identity] = events
             while events and events[0] < cutoff:
                 events.popleft()
 
@@ -43,7 +51,19 @@ class SlidingWindowRateLimiter:
                 return max(1, int(WINDOW_SECONDS - (now - events[0])) or 1)
 
             events.append(now)
+            if len(self._events) > MAX_TRACKED_IDENTITIES:
+                self._prune_idle(cutoff, keep=identity)
             return None
+
+    def _prune_idle(self, cutoff: float, *, keep: str) -> None:
+        """Drop identities whose last request fell outside the window."""
+        stale = [
+            key
+            for key, events in self._events.items()
+            if key != keep and (not events or events[-1] < cutoff)
+        ]
+        for key in stale:
+            del self._events[key]
 
     def reset(self) -> None:
         with self._lock:
