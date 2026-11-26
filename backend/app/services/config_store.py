@@ -25,7 +25,9 @@ from app.models.db_models import (
 DEFAULT_SETTINGS: Dict[str, str] = {
     "org_name": "Guardians AI Production",
     "cluster_region": "ap-south-1 (Mumbai)",
-    "webhook_url": "https://hooks.slack.com/services/T00/B00/XX",
+    # Empty by default: alerting is opt-in. A placeholder URL would make every
+    # high/critical interception POST to a destination nobody owns.
+    "webhook_url": "",
     "retention_days": "90",
 }
 
@@ -261,8 +263,19 @@ def verify_api_key_hash(session: Session, raw_key: str) -> Optional[GatewayApiKe
     ).first()
 
 
-def touch_api_key(session: Session, record: GatewayApiKey) -> None:
-    record.last_used = _now().strftime("%Y-%m-%d %H:%M UTC")
+def touch_api_key(
+    session: Session, record: GatewayApiKey, *, now: Optional[datetime] = None
+) -> None:
+    """Record key usage at minute resolution.
+
+    ``last_used`` is display-only, so writing a row on every interception is
+    pure overhead. Skipping the update when the stored minute already matches
+    keeps the hot path read-only in the common case.
+    """
+    stamp = (now or _now()).strftime("%Y-%m-%d %H:%M UTC")
+    if record.last_used == stamp:
+        return
+    record.last_used = stamp
     session.add(record)
     session.commit()
 

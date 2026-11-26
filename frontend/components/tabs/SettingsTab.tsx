@@ -10,7 +10,7 @@ interface SettingsTabProps {
 export default function SettingsTab({ isDark }: SettingsTabProps) {
   const [orgName, setOrgName] = useState('Guardians AI Production');
   const [clusterRegion, setClusterRegion] = useState('ap-south-1 (Mumbai)');
-  const [webhookUrl, setWebhookUrl] = useState('https://hooks.slack.com/services/T00/B00/XX');
+  const [webhookUrl, setWebhookUrl] = useState('');
   const [retentionDays, setRetentionDays] = useState('90');
   const [saving, setSaving] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
@@ -107,6 +107,7 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
               type="text"
               value={webhookUrl}
               onChange={(e) => setWebhookUrl(e.target.value)}
+              placeholder="https://hooks.slack.com/services/..."
               className={`w-full border rounded-xl px-4 py-2.5 text-sm font-mono focus:outline-none ${
                 isDark
                   ? 'bg-neutral-900 border-neutral-800 text-emerald-400 focus:border-neutral-600'
