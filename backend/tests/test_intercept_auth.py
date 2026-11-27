@@ -122,6 +122,45 @@ def test_intercept_returns_the_sanitized_payload(monkeypatch):
     assert len(session.added) == 1
 
 
+class FakeVerifiedKey:
+    id = "key_abc123"
+    name = "agent"
+    scopes = ("intercept",)
+
+
+def test_valid_key_id_is_recorded_on_the_audit_row(monkeypatch):
+    """Regression: verify_api_key returned a bool, so the real key ID was lost."""
+    monkeypatch.setattr(settings, "REQUIRE_API_KEY", True)
+    monkeypatch.setattr(intercept_endpoint, "verify_api_key", lambda _key: FakeVerifiedKey())
+    session = FakeSession()
+
+    asyncio.run(
+        intercept_endpoint.intercept_agent_action(
+            payload=_payload(), db=session, x_api_key="gkey_live_valid"
+        )
+    )
+
+    assert session.added[0].api_key_id == "key_abc123"
+
+
+def test_key_without_the_intercept_scope_is_rejected(monkeypatch):
+    class AuditOnlyKey(FakeVerifiedKey):
+        id = "key_audit_only"
+        scopes = ("audit:read",)
+
+    monkeypatch.setattr(settings, "REQUIRE_API_KEY", True)
+    monkeypatch.setattr(intercept_endpoint, "verify_api_key", lambda _key: AuditOnlyKey())
+
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(
+            intercept_endpoint.intercept_agent_action(
+                payload=_payload(), db=FakeSession(), x_api_key="gkey_live_audit"
+            )
+        )
+
+    assert exc.value.status_code == 403
+
+
 def test_intercept_rejects_invalid_key_even_when_enforcement_is_off(monkeypatch):
     monkeypatch.setattr(settings, "REQUIRE_API_KEY", False)
     monkeypatch.setattr(intercept_endpoint, "verify_api_key", lambda _key: False)

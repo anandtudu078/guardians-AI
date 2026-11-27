@@ -2,21 +2,34 @@
 
 The gateway is a public HTTP surface that performs a database write per call,
 so one runaway agent loop can exhaust the connection pool for every other
-agent. Limits are enforced in-process with a sliding one-minute window, keyed
-by API key when present and by client address otherwise.
+agent. Two implementations exist:
 
-This is intentionally dependency-free: a single process sees the whole window,
-and the default limit is generous. Deployments that run several replicas can
-put a shared limiter at the edge later without changing this contract.
+* ``SlidingWindowRateLimiter`` keeps timestamps in this process. It is correct
+  for local development and for a single worker, but N replicas each get their
+  own window, so callers effectively receive N times the configured limit.
+* ``DatabaseRateLimiter`` stores one counter row per (caller, minute) in the
+  shared configuration database, so the limit holds across every replica.
+
+``RATE_LIMIT_BACKEND`` selects between ``memory``, ``database``, and ``edge``
+(an upstream gateway enforces the limit). Production refuses to start with the
+in-process backend because it silently multiplies the limit.
 """
 
+import hashlib
+import logging
 import threading
 import time
 from collections import deque
 from typing import Deque, Dict, Optional
 
+from app.core import metrics
 from app.core.config import settings
+from app.core.database import engine
 from fastapi import Header, HTTPException, Request, status
+from sqlalchemy import text
+from sqlalchemy.engine import Engine
+
+logger = logging.getLogger(__name__)
 
 WINDOW_SECONDS = 60
 
@@ -70,7 +83,97 @@ class SlidingWindowRateLimiter:
             self._events.clear()
 
 
+_UPSERT_SQL = text(
+    """
+    INSERT INTO rate_limit_counters (identity, window_start, count)
+    VALUES (:identity, :window_start, 1)
+    ON CONFLICT (identity, window_start)
+    DO UPDATE SET count = rate_limit_counters.count + 1
+    RETURNING count
+    """
+)
+
+_CLEANUP_SQL = text(
+    "DELETE FROM rate_limit_counters WHERE window_start < :cutoff"
+)
+
+
+class DatabaseRateLimiter:
+    """Fixed one-minute windows stored in the shared database.
+
+    The counter increment is a single atomic upsert, so concurrent requests
+    from different replicas cannot both read the same count and both allow the
+    request past the limit. If the database is unavailable the limiter falls
+    back to a process-local window rather than failing the agent's call, which
+    matches the gateway's fail-open posture for non-audit side effects.
+    """
+
+    def __init__(
+        self,
+        limit_per_minute: int,
+        *,
+        engine_: Optional[Engine] = None,
+        clock=time.time,
+    ) -> None:
+        self.limit_per_minute = limit_per_minute
+        self.engine = engine_ or engine
+        self._clock = clock
+        self._fallback = SlidingWindowRateLimiter(limit_per_minute)
+        self._last_cleanup = 0.0
+        self._cleanup_lock = threading.Lock()
+
+    def hit(self, identity: str, now: Optional[float] = None) -> Optional[int]:
+        if self.limit_per_minute <= 0:
+            return None
+
+        moment = self._clock() if now is None else now
+        window_start = int(moment // WINDOW_SECONDS)
+        key = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+
+        try:
+            with self.engine.begin() as connection:
+                count = connection.execute(
+                    _UPSERT_SQL,
+                    {"identity": key, "window_start": window_start},
+                ).scalar_one()
+                self._maybe_cleanup(connection, window_start)
+        except Exception as exc:
+            logger.warning(
+                "Shared rate-limit store unavailable; falling back to the in-process window: %s",
+                exc,
+            )
+            self._fallback.limit_per_minute = self.limit_per_minute
+            return self._fallback.hit(identity, now=moment)
+
+        if count > self.limit_per_minute:
+            return max(1, WINDOW_SECONDS - int(moment % WINDOW_SECONDS))
+        return None
+
+    def _maybe_cleanup(self, connection, window_start: int) -> None:
+        """Delete expired windows at most once a minute per process."""
+        now = self._clock()
+        if now - self._last_cleanup < WINDOW_SECONDS:
+            return
+        with self._cleanup_lock:
+            if now - self._last_cleanup < WINDOW_SECONDS:
+                return
+            connection.execute(_CLEANUP_SQL, {"cutoff": window_start - 1})
+            self._last_cleanup = now
+
+
 limiter = SlidingWindowRateLimiter(settings.RATE_LIMIT_PER_MINUTE)
+database_limiter = DatabaseRateLimiter(settings.RATE_LIMIT_PER_MINUTE)
+
+
+def _active_limiter():
+    backend = settings.RATE_LIMIT_BACKEND
+    if backend == "database":
+        database_limiter.limit_per_minute = settings.RATE_LIMIT_PER_MINUTE
+        return database_limiter
+    if backend == "edge":
+        return None
+    limiter.limit_per_minute = settings.RATE_LIMIT_PER_MINUTE
+    return limiter
 
 
 def enforce_rate_limit(
@@ -78,16 +181,20 @@ def enforce_rate_limit(
     x_api_key: Optional[str] = Header(None, alias="x-api-key"),
 ) -> None:
     """FastAPI dependency: 429 when a caller exceeds the configured limit."""
-    # Read the limit per request so configuration and tests can change it live.
-    limiter.limit_per_minute = settings.RATE_LIMIT_PER_MINUTE
     if settings.RATE_LIMIT_PER_MINUTE <= 0:
+        return
+
+    active = _active_limiter()
+    if active is None:
+        # An upstream gateway or CDN is responsible for the limit.
         return
 
     identity = x_api_key or (
         request.client.host if request.client is not None else "unknown"
     )
-    retry_after = limiter.hit(identity)
+    retry_after = active.hit(identity)
     if retry_after is not None:
+        metrics.record_rate_limit()
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded for this agent. Retry after the window resets.",

@@ -214,11 +214,11 @@ The operator console is a six-panel Next.js app at `/`, gated by Supabase Auth. 
 | Panel | What it does |
 | --- | --- |
 | **Workflow Canvas** | Interactive React Flow graph of the live topology: inbound agent payload → Guardians interceptor → Postgres audit sync → enabled target connectors. Nodes reflect the current policy toggles and connector state, and fall back to a "Demo Mode" node when no connector is active. |
-| **Audit Logs** | Polls `/v1/intercept/audit-logs` every 5 s. KPI cards for total interceptions, threats sanitized, mission continuity %, and average latency, plus the immutable per-call log table. |
+| **Audit Logs** | Polls `/v1/intercept/audit-logs` every 5 s with server-side search, risk/status filters, offset pagination, and CSV export. KPI cards come from `/audit-logs/summary`, so they describe the whole filtered audit table rather than the current page. |
 | **Security Policies** | Live switches for the prompt-injection guard, PII redaction, and destructive dry-run shield, plus the financial threshold input. Saved to the rule engine and persisted to disk. |
 | **Integrations** | Connector hub seeded with Shopify Storefront, Gmail, WhatsApp Cloud API, and a generic `n8n`/`Make` webhook. Toggle listeners, add custom connectors, copy intercept endpoints. |
-| **API Keys** | Mint `gkey_live_...` tokens per agent. Only the SHA-256 hash is stored; the raw secret is shown once on creation. Last-used tracking and one-click revocation. |
-| **Settings** | Workspace name, cluster region, alert webhook URL, and audit retention window (30 / 90 / 365 days). |
+| **API Keys** | Mint `gkey_live_...` tokens per agent with scopes and an optional expiry. Only the SHA-256 hash is stored; the raw secret is shown once on creation. Last-used tracking, enable/disable, and soft revocation. |
+| **Settings** | Workspace name, cluster region, alert webhook URL, and audit retention window (30 / 90 / 365 days), plus the recent operator-action trail (policy, key, connector, and settings changes). |
 
 The UI ships with a dark and a cream theme, toggled from the header.
 
@@ -267,6 +267,7 @@ guardians/
 │   │   │       ├── api_keys.py         # Mint / list / revoke gkey_live_ tokens
 │   │   │       ├── integrations.py     # Connector CRUD + toggle
 │   │   │       ├── policies.py         # Read / update live security policies
+│   │   │       ├── control_plane_audit.py # Operator-action audit trail
 │   │   │       └── settings.py         # Workspace, region, retention
 │   │   ├── core/                       # Settings, SQLModel engine/session, admin-key guard
 │   │   ├── models/db_models.py         # ActionAuditLog table + composite indexes
@@ -277,7 +278,8 @@ guardians/
 │   │       ├── rule_engine.py          # Deterministic sanitizer + in-memory policy state
 │   │       ├── config_store.py         # DB-backed settings, integrations, keys, policies
 │   │       ├── retention.py            # Deletes audit rows outside the retention window
-│   │       ├── alerting.py             # Best-effort webhook for high/critical outcomes
+│   │       ├── alerting.py             # Signed, retried webhook for high/critical outcomes
+│   │       ├── audit.py                # Best-effort operator-action audit writes
 │   │       └── forwarding.py           # Opt-in, allowlisted execution of sanitized payloads
 │   ├── migrations/                     # Alembic root
 │   │   ├── env.py
@@ -291,6 +293,10 @@ guardians/
 │   │   ├── test_retention.py           # Retention window parsing and purge
 │   │   ├── test_alerting.py            # Webhook selection, body, and failure handling
 │   │   ├── test_forwarding.py          # Flag, allowlist, and scheme guards
+│   │   ├── test_audit_queries.py       # Filters, pagination, summary, CSV export
+│   │   ├── test_control_plane_audit.py # Operator-action audit trail
+│   │   ├── test_metrics.py             # Prometheus exposition
+│   │   ├── test_performance.py         # Hot-path latency gate
 │   │   ├── test_migrations.py          # Alembic revision chain
 │   │   └── test_postgres_smoke.py      # Real-Postgres migrations (opt-in)
 │   ├── demo_agent.py                   # Four-scenario simulation client
@@ -354,7 +360,11 @@ CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 | `ENVIRONMENT` | no | `development` by default. `production` switches to JSON logs and refuses to start without `REQUIRE_API_KEY=true` and a real `GATEWAY_API_KEY`. |
 | `AUDIT_FAIL_CLOSED` | no | `false` by default: if the audit row cannot be written, the sanitized decision is still returned so the agent keeps running. Set `true` when compliance requires the call to fail instead. |
 | `RATE_LIMIT_PER_MINUTE` | no | Per-caller interception limit per minute, keyed by API key or client address. Defaults to `120`; `0` disables it. |
+| `RATE_LIMIT_BACKEND` | no | `memory` (per-process, default), `database` (one shared counter row per caller/minute, correct across replicas), or `edge` (an upstream gateway enforces it). Production refuses to start with `memory`. |
 | `ALERT_WEBHOOK_TIMEOUT_SECONDS` | no | How long a webhook delivery may block its worker thread. Defaults to `5`. |
+| `ALERT_WEBHOOK_SECRET` | no | When set, alerts carry `X-Guardians-Signature` (HMAC-SHA256 over `<timestamp>.<body>`) and `X-Guardians-Timestamp`. |
+| `ALERT_WEBHOOK_MAX_ATTEMPTS` | no | Attempts per alert before giving up. Defaults to `3`; transient errors and 5xx/429 are retried with exponential backoff. |
+| `ALERT_WEBHOOK_RETRY_DELAY_SECONDS` | no | Base backoff delay between alert attempts. Defaults to `0.5`. |
 | `RETENTION_SWEEP_ENABLED` | no | Delete audit rows older than the console's `retention_days` on a timer. Defaults to `true`. |
 | `RETENTION_SWEEP_INTERVAL_MINUTES` | no | How often the retention sweep runs. Defaults to `60`. |
 | `FORWARD_MODE_ENABLED` | no | Opt in to POSTing the sanitized payload to a connector's `forward_url`. Defaults to `false`, which keeps the gateway a pure decision point. |
@@ -401,6 +411,7 @@ OPERATOR_EMAILS=you@company.com
 | `GATEWAY_API_KEY` | yes | Server-only admin key the proxy attaches as `x-api-key`. Never prefixed with `NEXT_PUBLIC_`, so it stays out of the browser bundle. |
 | `OPERATOR_EMAILS` | yes | Comma-separated allowlist of operator emails permitted to use the control plane. Empty means nobody is authorized. |
 | `OPERATOR_ROLE` | no | Supabase `app_metadata.role` that also grants access. Defaults to `operator`; `user_metadata` is deliberately ignored because users can edit it. |
+| `NEXT_PUBLIC_ERROR_REPORT_URL` | no | Optional JSON collector for console errors (Sentry tunnel, Logflare, or a custom endpoint). Unset means errors are logged to the browser console only. |
 
 Proxy target resolution: `GUARDIANS_API_URL` → `NEXT_PUBLIC_API_URL` → `http://127.0.0.1:8000`, with trailing slashes stripped.
 
@@ -450,13 +461,18 @@ Read-only `GET /v1/policies/` stays open so the console can render the policy sw
 | --- | --- | --- |
 | `GET` | `/` | Service status, project name, version |
 | `GET` | `/health` | Health probe |
+| `GET` | `/metrics` | Prometheus text exposition: interception counters by decision/risk, audit-write failures, rate-limited calls, forwards, and engine latency totals |
 | `POST` | `/v1/intercept/` | Evaluate and sanitize an agent tool call, then persist the audit row |
-| `GET` | `/v1/intercept/audit-logs?limit=20&api_key_id=…` | Most recent audit entries, newest first; optionally filtered by key fingerprint |
+| `GET` | `/v1/intercept/audit-logs?limit=20&offset=0&q=…&risk_level=…&status=…&api_key_id=…&workflow_id=…&since=…&until=…` | Filtered, newest-first audit entries with offset pagination |
+| `GET` | `/v1/intercept/audit-logs/summary` | Totals, sanitized/blocked counts, continuity rate, average latency, and risk/status breakdown for the same filters |
+| `GET` | `/v1/intercept/audit-logs/export` | The same filtered rows as a CSV download (capped at 10,000) |
 | `GET` | `/v1/policies/` | Current policy state |
 | `POST` | `/v1/policies/` | Update all four toggles/threshold values |
 | `GET` | `/v1/keys/` | List keys (hashes never exposed) |
-| `POST` | `/v1/keys/` | Mint a key; returns `secret_key` exactly once |
-| `DELETE` | `/v1/keys/{key_id}` | Revoke a key |
+| `POST` | `/v1/keys/` | Mint a key (`name`, optional `scopes`, optional `expires_in_days`); returns `secret_key` exactly once |
+| `PATCH` | `/v1/keys/{key_id}` | Enable or disable a key (`{"enabled": false}`) without revoking it |
+| `DELETE` | `/v1/keys/{key_id}` | Soft-revoke a key (row retained for attribution) |
+| `GET` | `/v1/audit/control-plane?limit=20&offset=0` | Operator actions: policy, key, connector, and settings changes |
 | `GET` | `/v1/integrations/` | List connectors |
 | `POST` | `/v1/integrations/` | Add or replace a connector by `id` |
 | `PATCH` | `/v1/integrations/{integration_id}/toggle` | Flip a connector's active state |
@@ -538,7 +554,7 @@ Set `GUARDIANS_API_KEY` to a real `gkey_live_...` token when key enforcement is 
 
 ## Testing
 
-The backend suite covers the rule engine (benign path, prompt-injection neutralization, email/card redaction, the financial cap, destructive-action downgrades, recursive nested structures, input immutability, disabled toggles, and the measured-latency regression), the public intercept contract end-to-end, the control plane's authorization, the database-backed config store, the fail-open audit path and rate limiter, retention, alerting, forward-mode guards, and the Alembic revision chain.
+The backend suite covers the rule engine (benign path, prompt-injection neutralization, email/card redaction, the financial cap, destructive-action downgrades, recursive nested structures, input immutability, disabled toggles, and the measured-latency regression), the public intercept contract end-to-end, the control plane's authorization and operator audit trail, the database-backed config store (scopes, expiry, disable/revoke), audit-log filters/pagination/summary/CSV export, the fail-open audit path and both rate limiters, retention, signed alert retries, forward-mode guards, Prometheus output, and the Alembic revision chain. A latency benchmark in `tests/test_performance.py` fails if the hot path regresses an order of magnitude.
 
 ```bash
 cd backend
@@ -551,8 +567,12 @@ The console's server-side proxy has a Vitest suite at `frontend/__tests__/guardi
 
 ```bash
 cd frontend
-npm test          # vitest run
+npm test              # vitest run
+npm run test:coverage # enforced coverage thresholds
+npm run e2e           # Playwright against a production build
 ```
+
+The Playwright suite (`frontend/e2e/`) drives a real Chromium browser against `next start`: it renders the landing page, switches payload-sandbox scenarios, and toggles the sign-in form. The control room itself is auth-gated, so it is covered by the mocked panel smoke tests rather than the browser suite.
 
 `.github/workflows/ci.yml` runs ruff, the backend suite against PostgreSQL, and the frontend tests, typecheck, lint, and production build on every push to `main` and every pull request.
 
@@ -610,15 +630,17 @@ CORS is controlled by `CORS_ORIGINS` and defaults to `http://localhost:3000,http
 - **Audit trail** — `action_audit_logs` stores workflow ID, proposed action, the *sanitized* parameter snapshot, status, risk level, reason, measured latency, a timezone-aware UTC timestamp, and `api_key_id`. Rows are append-only from the application's perspective. Two composite indexes support the console's queries: `(api_key_id, created_at)` and `(workflow_id, created_at)`.
 - **Schema migrations** — startup runs `create_all` (so a fresh database has every table) and then `alembic upgrade head`. The baseline revision is idempotent, so adopting Alembic against a database created by the old SQL runner applies cleanly and records its revision; each later revision runs exactly once. Downgrades exist for additive changes.
 - **Retention** — the console's `retention_days` setting is enforced. A sweep runs at startup and then every `RETENTION_SWEEP_INTERVAL_MINUTES`, deleting audit rows older than the window. Malformed values fall back to `90` days rather than disabling the sweep.
-- **Alerting** — `high` and `critical` outcomes are POSTed to the settings `webhook_url`. Delivery happens off the request thread, carries no interception parameters, and never fails the agent's request; a dead webhook is logged and dropped.
+- **Alerting** — `high` and `critical` outcomes are POSTed to the settings `webhook_url`. Delivery happens off the request thread, carries no interception parameters, and never fails the agent's request. Transient failures are retried with exponential backoff, and configuring `ALERT_WEBHOOK_SECRET` adds an HMAC-SHA256 signature plus timestamp so the receiver can verify origin and freshness.
 - **Forward mode** — off by default. When enabled, an agent that names an active connector via `agent_metadata.integration_id` causes the gateway to POST the *sanitized* payload to that connector's `forward_url`. Three guards apply: the feature flag, the `FORWARD_ALLOWED_HOSTS` allowlist, and HTTPS for any non-loopback destination. Refusals are logged and skipped, never raised.
 - **Key attribution** — `api_key_id` is derived from the presented agent key. When the key lookup yields a record ID it is stored directly; otherwise the gateway writes a deterministic `prefix_sha256` fingerprint. A rejected key never reaches the audit insert.
-- **Key storage** — raw keys are never stored. The `gateway_api_keys` table holds an ID, name, display prefix, SHA-256 hash, creation time, and last-used timestamp. Last use is refreshed on every verified interception. Deleting a record revokes the key immediately.
+- **Key storage** — raw keys are never stored. The `gateway_api_keys` table holds an ID, name, display prefix, SHA-256 hash, scopes, optional expiry, enabled/revoked timestamps, creation time, and last-used timestamp. Last use is refreshed on every verified interception. Revocation is soft so an old audit row still attributes to a named key; a disabled, expired, or revoked key is rejected immediately.
 - **Policy persistence** — policies live in the single-row `security_policies` table. The engine keeps an in-memory copy for the hot path and refreshes it from the table on every interception, so an update applies to all gateway replicas immediately.
 - **Console configuration** — settings (`gateway_settings`), integrations (`integration_targets`), API keys, and policies are database rows, not files. First startup seeds a default workspace, the four sample integrations, and default policies; the seed never overwrites existing rows. This is safe on serverless and ephemeral filesystems, where a file-backed store would silently reset on each deploy.
+- **Operator audit trail** — `control_plane_audit_logs` records every privileged mutation (policy update, key create/update/revoke, connector change, settings change) with actor, target, and a small detail object. The console shows the latest entries in Settings; the raw list is available at `GET /v1/audit/control-plane`.
+- **Metrics** — `GET /metrics` exposes Prometheus counters for interceptions by decision/risk, audit-write failures, rate-limited calls, forwards, and engine latency totals. It carries counts only, never payload data.
 - **Latency** — evaluation is in-process and LLM-free. Over 2,000 iterations of the hijacked-refund example, the measured cost is p50 **0.026 ms**, p95 **0.030 ms**, max 0.243 ms (the very first call runs ~0.9 ms while the regexes warm up). Each response reports its own measured `latency_ms` at three-decimal precision and the dashboard averages those values. The number is engine time only: the audit-row insert into Postgres is not included.
 - **Fail-open audit writes** — the interception decision is computed before the audit insert. If the insert fails, the gateway rolls back, logs the failure with the request ID, and still returns the sanitized decision so the agent keeps running. Set `AUDIT_FAIL_CLOSED=true` to return `503` instead. Audit-log reads always answer `503` during an outage rather than rendering an empty table.
-- **Rate limiting** — `/v1/intercept/` enforces `RATE_LIMIT_PER_MINUTE` per API key (or client address) with a one-minute sliding window in each process and answers `429` with `Retry-After`. Set it to `0` to disable, or put a shared limiter at the edge when running several replicas.
+- **Rate limiting** — `/v1/intercept/` enforces `RATE_LIMIT_PER_MINUTE` per API key (or client address) and answers `429` with `Retry-After`. `RATE_LIMIT_BACKEND=database` shares the counter rows across replicas; `edge` delegates to an upstream gateway. The default `memory` backend is per-process, so production refuses to start with it.
 - **Request IDs** — every response carries `x-request-id` (or echoes the caller's), and every log line includes it. `ENVIRONMENT=production` emits one JSON object per line.
 - **Hardening for production** — set `ENVIRONMENT=production` (which now refuses to start unless key enforcement is on), set `CORS_ORIGINS` to your console domains, terminate TLS at the edge, and mint agent keys from the console (no display-only placeholder keys are seeded).
 

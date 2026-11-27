@@ -178,6 +178,52 @@ def test_rate_limit_can_be_disabled(monkeypatch):
         assert enforce_rate_limit(FakeRequest(), x_api_key="gkey_live_off") is None
 
 
+def test_database_limiter_shares_the_window_across_instances():
+    """Two replicas must not each grant the full per-minute budget."""
+    from app.core.rate_limit import DatabaseRateLimiter
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from sqlmodel import SQLModel
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    SQLModel.metadata.create_all(engine)
+
+    replica_a = DatabaseRateLimiter(2, engine_=engine, clock=lambda: 100.0)
+    replica_b = DatabaseRateLimiter(2, engine_=engine, clock=lambda: 100.0)
+
+    assert replica_a.hit("agent-shared") is None
+    assert replica_b.hit("agent-shared") is None
+    assert replica_a.hit("agent-shared") == 20
+    # A different caller keeps its own counter.
+    assert replica_b.hit("agent-other") is None
+
+
+def test_database_limiter_falls_back_when_the_store_is_unavailable():
+    from app.core.rate_limit import DatabaseRateLimiter
+    from sqlalchemy import create_engine
+
+    broken = create_engine("sqlite://")  # table never created
+    limiter = DatabaseRateLimiter(1, engine_=broken, clock=lambda: 100.0)
+
+    assert limiter.hit("agent-fallback") is None
+    assert limiter.hit("agent-fallback") is not None
+
+
+def test_edge_backend_skips_local_enforcement():
+    from app.core import rate_limit
+
+    original = settings.RATE_LIMIT_BACKEND
+    try:
+        settings.RATE_LIMIT_BACKEND = "edge"
+        assert rate_limit._active_limiter() is None
+    finally:
+        settings.RATE_LIMIT_BACKEND = original
+
+
 def test_production_requires_key_enforcement():
     with pytest.raises(ValueError, match="REQUIRE_API_KEY"):
         Settings(
@@ -186,6 +232,7 @@ def test_production_requires_key_enforcement():
             DATABASE_URL="postgresql+psycopg://user:pass@host:5432/db",
             GATEWAY_API_KEY="a" * 32,
             REQUIRE_API_KEY=False,
+            RATE_LIMIT_BACKEND="database",
         )
 
 
@@ -197,6 +244,7 @@ def test_production_rejects_placeholder_admin_key():
             DATABASE_URL="postgresql+psycopg://user:pass@host:5432/db",
             GATEWAY_API_KEY="replace-with-a-long-random-string",
             REQUIRE_API_KEY=True,
+            RATE_LIMIT_BACKEND="database",
         )
 
 
@@ -207,6 +255,29 @@ def test_production_settings_accept_a_real_key():
         DATABASE_URL="postgresql+psycopg://user:pass@host:5432/db",
         GATEWAY_API_KEY="b" * 32,
         REQUIRE_API_KEY=True,
+        RATE_LIMIT_BACKEND="database",
     )
 
     assert parsed.REQUIRE_API_KEY is True
+
+
+def test_production_rejects_the_in_process_limiter():
+    with pytest.raises(ValueError, match="RATE_LIMIT_BACKEND"):
+        Settings(
+            _env_file=None,
+            ENVIRONMENT="production",
+            DATABASE_URL="postgresql+psycopg://user:pass@host:5432/db",
+            GATEWAY_API_KEY="c" * 32,
+            REQUIRE_API_KEY=True,
+            RATE_LIMIT_BACKEND="memory",
+        )
+
+
+def test_unknown_rate_limit_backend_is_rejected():
+    with pytest.raises(ValueError, match="RATE_LIMIT_BACKEND"):
+        Settings(
+            _env_file=None,
+            DATABASE_URL="sqlite://",
+            GATEWAY_API_KEY="test-admin-key",
+            RATE_LIMIT_BACKEND="redis",
+        )

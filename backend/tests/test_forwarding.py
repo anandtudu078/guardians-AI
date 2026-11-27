@@ -183,4 +183,5 @@ def test_production_refuses_forwarding_without_an_allowlist():
             REQUIRE_API_KEY=True,
             FORWARD_MODE_ENABLED=True,
             FORWARD_ALLOWED_HOSTS="",
+            RATE_LIMIT_BACKEND="database",
         )

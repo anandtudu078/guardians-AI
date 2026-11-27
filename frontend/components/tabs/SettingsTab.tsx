@@ -1,10 +1,19 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { guardiansFetch, guardiansSend } from '@/utils/guardiansApi';
 
 interface SettingsTabProps {
   isDark: boolean;
+}
+
+interface ActivityEntry {
+  id: number;
+  action: string;
+  target?: string;
+  actor?: string;
+  detail?: Record<string, unknown>;
+  created_at?: string;
 }
 
 export default function SettingsTab({ isDark }: SettingsTabProps) {
@@ -15,6 +24,14 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
   const [saving, setSaving] = useState(false);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [activity, setActivity] = useState<ActivityEntry[]>([]);
+
+  const fetchActivity = useCallback(() => {
+    guardiansFetch('/v1/audit/control-plane?limit=10')
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => setActivity(Array.isArray(data) ? data : []))
+      .catch((err) => console.error('Failed to load operator activity:', err));
+  }, []);
 
   useEffect(() => {
     guardiansFetch('/v1/settings')
@@ -31,7 +48,8 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
       .catch((err) => {
         console.error('Failed to load settings:', err);
       });
-  }, []);
+    fetchActivity();
+  }, [fetchActivity]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -47,6 +65,7 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
       if (!res.ok) throw new Error(`Failed to save settings (HTTP ${res.status})`);
 
       setSettingsSaved(true);
+      fetchActivity();
       setTimeout(() => setSettingsSaved(false), 3000);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to reach Guardians Gateway');
@@ -128,6 +147,50 @@ export default function SettingsTab({ isDark }: SettingsTabProps) {
               <option value="365">1 Year (Compliance Standard)</option>
             </select>
           </div>
+        </div>
+
+        <div className={`mt-6 border rounded-xl p-6 ${isDark ? 'border-neutral-900 bg-black' : 'border-slate-200 bg-white shadow-sm'}`}>
+          <div className="flex items-center justify-between mb-3">
+            <div>
+              <h3 className="text-sm font-semibold">Recent operator activity</h3>
+              <p className={`text-xs ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>
+                Policy, key, connector, and settings changes recorded by the gateway.
+              </p>
+            </div>
+            <button
+              onClick={fetchActivity}
+              className={`px-3 py-1.5 rounded-lg border text-xs font-medium ${
+                isDark
+                  ? 'bg-neutral-900 border-neutral-800 text-slate-300 hover:bg-neutral-800'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Refresh
+            </button>
+          </div>
+          {activity.length === 0 ? (
+            <p className={`text-xs ${isDark ? 'text-neutral-500' : 'text-slate-400'}`}>
+              No operator actions recorded yet.
+            </p>
+          ) : (
+            <ul className={`divide-y text-xs ${isDark ? 'divide-neutral-900' : 'divide-slate-100'}`}>
+              {activity.map((entry) => (
+                <li key={entry.id} className="py-2 flex items-center justify-between gap-4">
+                  <div>
+                    <span className="font-mono text-indigo-400">{entry.action}</span>
+                    {entry.target && (
+                      <span className={`ml-2 ${isDark ? 'text-neutral-400' : 'text-slate-500'}`}>
+                        {entry.target}
+                      </span>
+                    )}
+                  </div>
+                  <span className={`whitespace-nowrap ${isDark ? 'text-neutral-500' : 'text-slate-400'}`}>
+                    {entry.created_at ? new Date(entry.created_at).toLocaleString() : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div className="mt-6 flex items-center justify-between">

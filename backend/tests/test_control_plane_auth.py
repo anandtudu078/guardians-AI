@@ -15,7 +15,13 @@ from fastapi import HTTPException
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("GATEWAY_API_KEY", "test-admin-key")
 
-from app.api.v1 import api_keys, integrations, policies, settings  # noqa: E402
+from app.api.v1 import (  # noqa: E402
+    api_keys,
+    control_plane_audit,
+    integrations,
+    policies,
+    settings,
+)
 from app.api.v1.endpoints import intercept as intercept_endpoint  # noqa: E402
 from app.core.config import settings as app_settings  # noqa: E402
 from app.core.security import require_admin_key  # noqa: E402
@@ -46,8 +52,12 @@ def _requires_admin_key(router, path: str, method: str) -> bool:
         (api_keys.router, "/v1/keys/", "GET"),
         (api_keys.router, "/v1/keys/", "POST"),
         (api_keys.router, "/v1/keys/{key_id}", "DELETE"),
+        (api_keys.router, "/v1/keys/{key_id}", "PATCH"),
         (policies.router, "/v1/policies/", "POST"),
         (intercept_endpoint.router, "/audit-logs", "GET"),
+        (intercept_endpoint.router, "/audit-logs/summary", "GET"),
+        (intercept_endpoint.router, "/audit-logs/export", "GET"),
+        (control_plane_audit.router, "/v1/audit/control-plane", "GET"),
     ],
 )
 def test_control_plane_routes_require_admin_key(router, path, method):

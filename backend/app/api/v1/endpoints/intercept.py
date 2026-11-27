@@ -1,9 +1,14 @@
 import asyncio
+import csv
 import hashlib
+import io
+import json
 import logging
-from typing import Any, Callable, Dict, List, Optional, Set
+from datetime import datetime, timezone
+from typing import Annotated, Any, Callable, Dict, List, Optional, Set
 
 from app.api.v1.api_keys import verify_api_key
+from app.core import metrics
 from app.core.config import settings
 from app.core.database import get_session
 from app.core.rate_limit import enforce_rate_limit
@@ -12,7 +17,8 @@ from app.models.db_models import ActionAuditLog
 from app.schemas.agent import AgentActionPayload, InterceptResponse
 from app.services import alerting, config_store, forwarding
 from app.services.rule_engine import rule_engine
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
 logger = logging.getLogger(__name__)
@@ -116,6 +122,16 @@ def _safe_rollback(db: Session) -> None:
         logger.debug("Rollback after a failed transaction also failed", exc_info=True)
 
 
+def _require_scope(verified: object, scope: str) -> None:
+    """Reject a valid key that was minted without this capability."""
+    scopes = getattr(verified, "scopes", None)
+    if scopes and scope not in scopes:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"This API key is not scoped for '{scope}' calls.",
+        )
+
+
 def _derive_key_identifier(raw_key: Optional[str], verified_result: object) -> Optional[str]:
     """
     Extract the key ID if verify_api_key returns a model/dict, otherwise fall back
@@ -161,6 +177,7 @@ async def intercept_agent_action(
                 detail="Invalid or revoked 'x-api-key' token."
             )
         resolved_key_id = _derive_key_identifier(x_api_key, verified)
+        _require_scope(verified, "intercept")
 
     try:
         # 2. Refresh policies from the shared store so every instance enforces
@@ -177,6 +194,9 @@ async def intercept_agent_action(
         result = rule_engine.evaluate(
             action=payload.proposed_action,
             parameters=payload.parameters
+        )
+        metrics.record_interception(
+            result["status"], result["risk_level"], result["latency_ms"]
         )
 
         # 4. Determine execution or next step string safely
@@ -203,6 +223,7 @@ async def intercept_agent_action(
             # agent because the audit write failed would violate the zero-pause
             # contract, so fail open unless the operator opted into strict mode.
             _safe_rollback(db)
+            metrics.record_audit_write_failure()
             logger.exception(
                 "Audit persistence failed for workflow %s; returning the decision",
                 payload.workflow_id,
@@ -216,6 +237,8 @@ async def intercept_agent_action(
         # 6. Side effects that must never fail the request: optional execution of
         # the sanitized payload, and alerting on high/critical outcomes.
         forwarded_to = await _forward_if_requested(db, payload, sanitized_params)
+        if forwarded_to:
+            metrics.record_forward()
         _alert_if_needed(db, payload, result, resolved_key_id)
 
         # 7. Return the response matching our InterceptResponse schema
@@ -245,6 +268,46 @@ async def intercept_agent_action(
         )
 
 
+def _audit_conditions(
+    *,
+    api_key_id: Optional[str] = None,
+    workflow_id: Optional[str] = None,
+    risk_level: Optional[str] = None,
+    audit_status: Optional[str] = None,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    search: Optional[str] = None,
+) -> List[Any]:
+    """Build the shared WHERE clauses for list, summary, and export."""
+    conditions: List[Any] = []
+    if api_key_id:
+        conditions.append(ActionAuditLog.api_key_id == api_key_id)
+    if workflow_id:
+        conditions.append(ActionAuditLog.workflow_id == workflow_id)
+    if risk_level:
+        conditions.append(ActionAuditLog.risk_level == risk_level.lower())
+    if audit_status:
+        conditions.append(ActionAuditLog.status == audit_status.lower())
+    if since:
+        conditions.append(ActionAuditLog.created_at >= since)
+    if until:
+        conditions.append(ActionAuditLog.created_at <= until)
+    if search:
+        needle = f"%{search.lower()}%"
+        conditions.append(
+            or_(
+                func.lower(ActionAuditLog.workflow_id).like(needle),
+                func.lower(ActionAuditLog.proposed_action).like(needle),
+                func.lower(ActionAuditLog.reason).like(needle),
+            )
+        )
+    return conditions
+
+
+def _filtered(statement, conditions: List[Any]):
+    return statement.where(*conditions) if conditions else statement
+
+
 @router.get(
     "/audit-logs",
     response_model=List[ActionAuditLog],
@@ -252,26 +315,215 @@ async def intercept_agent_action(
     dependencies=[Depends(require_admin_key)],
 )
 async def get_audit_logs(
-    limit: int = 20,
+    limit: Annotated[int, Query(ge=1, le=200)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
     api_key_id: Optional[str] = None,
+    workflow_id: Optional[str] = None,
+    risk_level: Optional[str] = None,
+    audit_status: Annotated[Optional[str], Query(alias="status")] = None,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    q: Annotated[Optional[str], Query(max_length=200)] = None,
     db: Session = Depends(get_session),
 ):
     """
-    Retrieve recent immutable audit logs for the Next.js frontend dashboard.
+    Retrieve immutable audit logs with filtering and offset pagination.
 
-    Supports optional filtering by `api_key_id` using the composite
-    `(api_key_id, created_at DESC)` index.
+    Filters map onto the existing composite indexes: ``api_key_id`` and
+    ``workflow_id`` are indexed with ``created_at``, so the newest-first order
+    stays cheap even on a large audit table.
     """
     try:
-        statement = select(ActionAuditLog)
-        if api_key_id:
-            statement = statement.where(ActionAuditLog.api_key_id == api_key_id)
-        statement = statement.order_by(ActionAuditLog.created_at.desc()).limit(limit)
-        logs = db.exec(statement).all()
-        return logs
+        conditions = _audit_conditions(
+            api_key_id=api_key_id,
+            workflow_id=workflow_id,
+            risk_level=risk_level,
+            audit_status=audit_status,
+            since=since,
+            until=until,
+            search=q,
+        )
+        statement = _filtered(select(ActionAuditLog), conditions)
+        statement = (
+            statement.order_by(ActionAuditLog.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        return db.exec(statement).all()
     except Exception:
         logger.exception("Failed to fetch audit logs")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Audit log store is unavailable.",
         )
+
+
+@router.get(
+    "/audit-logs/summary",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_admin_key)],
+)
+async def get_audit_summary(
+    api_key_id: Optional[str] = None,
+    workflow_id: Optional[str] = None,
+    risk_level: Optional[str] = None,
+    audit_status: Annotated[Optional[str], Query(alias="status")] = None,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    q: Annotated[Optional[str], Query(max_length=200)] = None,
+    db: Session = Depends(get_session),
+):
+    """Server-side totals so the KPI cards do not describe only the current page."""
+    try:
+        conditions = _audit_conditions(
+            api_key_id=api_key_id,
+            workflow_id=workflow_id,
+            risk_level=risk_level,
+            audit_status=audit_status,
+            since=since,
+            until=until,
+            search=q,
+        )
+        total = db.exec(
+            _filtered(select(func.count()).select_from(ActionAuditLog), conditions)
+        ).one() or 0
+        sanitized = db.exec(
+            _filtered(
+                select(func.count())
+                .select_from(ActionAuditLog)
+                .where(ActionAuditLog.status == "sanitized_and_continued"),
+                conditions,
+            )
+        ).one() or 0
+        blocked = db.exec(
+            _filtered(
+                select(func.count())
+                .select_from(ActionAuditLog)
+                .where(ActionAuditLog.status == "blocked"),
+                conditions,
+            )
+        ).one() or 0
+        average = db.exec(
+            _filtered(select(func.avg(ActionAuditLog.latency_ms)), conditions)
+        ).one()
+        by_risk = {
+            level: count
+            for level, count in db.exec(
+                _filtered(
+                    select(ActionAuditLog.risk_level, func.count()).group_by(
+                        ActionAuditLog.risk_level
+                    ),
+                    conditions,
+                )
+            ).all()
+        }
+        by_status = {
+            value: count
+            for value, count in db.exec(
+                _filtered(
+                    select(ActionAuditLog.status, func.count()).group_by(
+                        ActionAuditLog.status
+                    ),
+                    conditions,
+                )
+            ).all()
+        }
+    except Exception:
+        logger.exception("Failed to summarize audit logs")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Audit log store is unavailable.",
+        )
+
+    total = int(total)
+    blocked = int(blocked)
+    return {
+        "total": total,
+        "sanitized": int(sanitized),
+        "blocked": blocked,
+        "continuity_rate": (
+            round(((total - blocked) / total) * 100, 1) if total else 100.0
+        ),
+        "avg_latency_ms": round(float(average or 0.0), 3),
+        "by_risk": by_risk,
+        "by_status": by_status,
+    }
+
+
+@router.get(
+    "/audit-logs/export",
+    status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_admin_key)],
+)
+async def export_audit_logs(
+    api_key_id: Optional[str] = None,
+    workflow_id: Optional[str] = None,
+    risk_level: Optional[str] = None,
+    audit_status: Annotated[Optional[str], Query(alias="status")] = None,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+    q: Annotated[Optional[str], Query(max_length=200)] = None,
+    db: Session = Depends(get_session),
+):
+    """Download the filtered audit trail as CSV (capped at 10k rows)."""
+    try:
+        conditions = _audit_conditions(
+            api_key_id=api_key_id,
+            workflow_id=workflow_id,
+            risk_level=risk_level,
+            audit_status=audit_status,
+            since=since,
+            until=until,
+            search=q,
+        )
+        statement = _filtered(select(ActionAuditLog), conditions)
+        rows = db.exec(
+            statement.order_by(ActionAuditLog.created_at.desc()).limit(10_000)
+        ).all()
+    except Exception:
+        logger.exception("Failed to export audit logs")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Audit log store is unavailable.",
+        )
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(
+        [
+            "id",
+            "created_at",
+            "workflow_id",
+            "proposed_action",
+            "status",
+            "risk_level",
+            "reason",
+            "latency_ms",
+            "api_key_id",
+            "sanitized_parameters",
+        ]
+    )
+    for row in rows:
+        writer.writerow(
+            [
+                row.id,
+                row.created_at.isoformat() if row.created_at else "",
+                row.workflow_id,
+                row.proposed_action,
+                row.status,
+                row.risk_level,
+                row.reason,
+                row.latency_ms,
+                row.api_key_id or "",
+                json.dumps(row.parameters or {}, sort_keys=True),
+            ]
+        )
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="guardians-audit-{stamp}.csv"'
+        },
+    )
