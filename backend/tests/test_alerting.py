@@ -4,6 +4,9 @@ Alerting is best-effort by design: a dead webhook must never fail an agent's
 request, and the alert body must not carry the intercepted payload.
 """
 
+import hashlib
+import hmac
+import json
 import os
 
 import pytest
@@ -47,14 +50,15 @@ def test_delivery_succeeds_on_2xx(monkeypatch):
     class Response:
         status_code = 204
 
-    def fake_post(url, json=None, timeout=None):
-        calls.append((url, json, timeout))
+    def fake_post(url, data=None, headers=None, timeout=None):
+        calls.append((url, data, headers, timeout))
         return Response()
 
     monkeypatch.setattr(alerting.requests, "post", fake_post)
 
     assert alerting.deliver("https://hooks.example.com/x", {"text": "hi"}) is True
     assert calls[0][0] == "https://hooks.example.com/x"
+    assert json.loads(calls[0][1]) == {"text": "hi"}
 
 
 def test_delivery_swallows_transport_failures(monkeypatch):
@@ -71,9 +75,90 @@ def test_delivery_reports_error_statuses_without_raising(monkeypatch):
     class Response:
         status_code = 500
 
+    monkeypatch.setattr(alerting.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(alerting.requests, "post", lambda *a, **k: Response())
 
     assert alerting.deliver("https://hooks.example.com/x", {"text": "hi"}) is False
+
+
+def test_transient_failures_are_retried_then_succeed(monkeypatch):
+    statuses = [503, 204]
+    calls = []
+
+    class Response:
+        def __init__(self, status_code):
+            self.status_code = status_code
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(1)
+        return Response(statuses.pop(0))
+
+    monkeypatch.setattr(alerting.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(alerting.requests, "post", fake_post)
+
+    assert alerting.deliver("https://hooks.example.com/x", {"text": "hi"}) is True
+    assert len(calls) == 2
+
+
+def test_client_errors_are_not_retried(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 400
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(1)
+        return Response()
+
+    monkeypatch.setattr(alerting.requests, "post", fake_post)
+
+    assert alerting.deliver("https://hooks.example.com/x", {"text": "hi"}) is False
+    assert len(calls) == 1
+
+
+def test_signed_delivery_carries_a_verifiable_hmac(monkeypatch):
+    captured = {}
+
+    class Response:
+        status_code = 204
+
+    def fake_post(url, data=None, headers=None, timeout=None):
+        captured["data"] = data
+        captured["headers"] = headers
+        return Response()
+
+    monkeypatch.setattr(alerting.requests, "post", fake_post)
+
+    assert (
+        alerting.deliver(
+            "https://hooks.example.com/x", {"text": "hi"}, secret="s3cret"
+        )
+        is True
+    )
+
+    timestamp = captured["headers"][alerting.TIMESTAMP_HEADER]
+    expected = hmac.new(
+        b"s3cret", timestamp.encode() + b"." + captured["data"], hashlib.sha256
+    ).hexdigest()
+
+    assert captured["headers"][alerting.SIGNATURE_HEADER] == f"sha256={expected}"
+
+
+def test_unsigned_delivery_omits_the_signature(monkeypatch):
+    captured = {}
+
+    class Response:
+        status_code = 204
+
+    def fake_post(url, data=None, headers=None, timeout=None):
+        captured["headers"] = headers
+        return Response()
+
+    monkeypatch.setattr(alerting.requests, "post", fake_post)
+
+    alerting.deliver("https://hooks.example.com/x", {"text": "hi"}, secret="")
+
+    assert alerting.SIGNATURE_HEADER not in captured["headers"]
 
 
 @pytest.mark.parametrize("risk", ["critical", "high"])

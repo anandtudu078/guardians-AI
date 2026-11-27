@@ -5,12 +5,13 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 
-from app.api.v1 import api_keys, integrations, policies
+from app.api.v1 import api_keys, control_plane_audit, integrations, policies
 from app.api.v1 import settings as settings_router
 from app.api.v1.endpoints import intercept
+from app.core import metrics
 from app.core.config import settings
 from app.core.database import engine, init_db  # Import our database initializer
 from app.core.logging import configure_logging, request_id_ctx
@@ -84,6 +85,7 @@ app.include_router(policies.router)
 app.include_router(api_keys.router)
 app.include_router(integrations.router)
 app.include_router(settings_router.router)
+app.include_router(control_plane_audit.router)
 
 
 @app.get("/", tags=["Root"])
@@ -94,6 +96,12 @@ async def root_welcome():
         "version": settings.VERSION,
         "message": "Guardians core interceptor engine is active."
     }
+
+@app.get("/metrics", tags=["Metrics"], include_in_schema=False)
+async def metrics_endpoint():
+    """Prometheus scrape endpoint. Contains counters only, never payload data."""
+    return PlainTextResponse(metrics.render(), media_type="text/plain; version=0.0.4")
+
 
 @app.get("/health", tags=["Health"])
 def health_check():

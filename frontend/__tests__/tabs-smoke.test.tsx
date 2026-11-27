@@ -38,6 +38,13 @@ const { responses } = vi.hoisted(() => ({
         endpoint: 'http://127.0.0.1:8000/v1/intercept/',
       },
     ],
+    '/v1/intercept/audit-logs/summary': {
+      total: 1,
+      sanitized: 1,
+      blocked: 0,
+      continuity_rate: 100,
+      avg_latency_ms: 0.03,
+    },
     '/v1/intercept/audit-logs': [
       {
         id: 1,
@@ -72,7 +79,7 @@ vi.mock('@/utils/guardiansApi', () => ({
   guardiansFetch: vi.fn(async (path: string) => ({
     ok: true,
     status: 200,
-    json: async () => responses[path] ?? {},
+    json: async () => responses[path.split('?')[0]] ?? {},
   })),
   guardiansSend: vi.fn(async () => ({
     ok: true,

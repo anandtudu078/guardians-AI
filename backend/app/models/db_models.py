@@ -44,6 +44,40 @@ class ActionAuditLog(SQLModel, table=True):
     )
 
 
+class RateLimitCounter(SQLModel, table=True):
+    """Fixed-window request counters shared by every gateway replica.
+
+    The in-process limiter only sees one worker's traffic, so N replicas let N
+    times the configured requests through. A row per (caller, minute) in the
+    shared database makes the limit hold across the whole deployment.
+    """
+    __tablename__ = "rate_limit_counters"
+
+    identity: str = Field(primary_key=True, description="SHA-256 of the API key or client address")
+    window_start: int = Field(primary_key=True, description="Unix minute (epoch seconds // 60)")
+    count: int = Field(default=0)
+
+
+class ControlPlaneAudit(SQLModel, table=True):
+    """Append-only record of operator actions in the control plane.
+
+    The gateway already audits agent traffic; this table answers the other
+    half of the incident question: who turned a guard off, minted a key, or
+    changed the alert webhook, and when.
+    """
+    __tablename__ = "control_plane_audit_logs"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    action: str = Field(index=True, description="e.g. policy.update, key.create")
+    target: str = Field(default="", description="Key ID, integration ID, or empty")
+    actor: str = Field(default="admin")
+    detail: Dict[str, Any] = Field(default={}, sa_column=Column(JSON))
+    created_at: datetime = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        index=True,
+    )
+
+
 class GatewaySetting(SQLModel, table=True):
     """
     Single-row table holding the console's organisation settings.
@@ -72,8 +106,24 @@ class GatewayApiKey(SQLModel, table=True):
     name: str
     key_prefix: str = Field(description="Masked key for display, never the secret")
     key_hash: str = Field(index=True, description="SHA-256 of the full key")
+    scopes: str = Field(default="intercept", description="Comma-separated capabilities")
+    expires_at: Optional[datetime] = Field(default=None)
+    enabled: bool = Field(default=True)
+    revoked_at: Optional[datetime] = Field(default=None)
     created_at: datetime = Field(default_factory=_utcnow)
     last_used: str = Field(default="Never")
+
+    @property
+    def is_active(self) -> bool:
+        """A key is usable only while enabled, unrevoked, and unexpired."""
+        if not self.enabled or self.revoked_at is not None:
+            return False
+        if self.expires_at is None:
+            return True
+        expires = self.expires_at
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        return expires > datetime.now(timezone.utc)
 
 
 class IntegrationTarget(SQLModel, table=True):

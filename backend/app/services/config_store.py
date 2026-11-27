@@ -9,7 +9,7 @@ now lives in Postgres/SQLite through SQLModel.
 
 import hashlib
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func
@@ -213,11 +213,29 @@ def toggle_integration(session: Session, integration_id: str) -> Optional[Dict[s
 # API keys
 # --------------------------------------------------------------------------- #
 
+ALLOWED_SCOPES = frozenset({"intercept"})
+
+
+def _key_status(record: GatewayApiKey) -> str:
+    if record.revoked_at is not None:
+        return "revoked"
+    if not record.enabled:
+        return "disabled"
+    if not record.is_active:
+        return "expired"
+    return "active"
+
+
 def _key_to_dict(record: GatewayApiKey) -> Dict[str, Any]:
     return {
         "id": record.id,
         "name": record.name,
         "key_prefix": record.key_prefix,
+        "scopes": [scope for scope in (record.scopes or "intercept").split(",") if scope],
+        "expires_at": record.expires_at.isoformat() if record.expires_at else None,
+        "enabled": record.enabled,
+        "revoked_at": record.revoked_at.isoformat() if record.revoked_at else None,
+        "status": _key_status(record),
         "created_at": record.created_at.isoformat(),
         "last_used": record.last_used,
     }
@@ -230,7 +248,17 @@ def list_api_keys(session: Session) -> List[Dict[str, Any]]:
     return [_key_to_dict(record) for record in records]
 
 
-def create_api_key(session: Session, name: str) -> Dict[str, Any]:
+def create_api_key(
+    session: Session,
+    name: str,
+    *,
+    scopes: Optional[List[str]] = None,
+    expires_in_days: Optional[int] = None,
+) -> Dict[str, Any]:
+    unknown = set(scopes or []) - ALLOWED_SCOPES
+    if unknown:
+        raise ValueError(f"Unknown scopes: {', '.join(sorted(unknown))}")
+
     raw_secret = secrets.token_hex(16)
     full_key = f"gkey_live_{raw_secret}"
     record = GatewayApiKey(
@@ -238,6 +266,12 @@ def create_api_key(session: Session, name: str) -> Dict[str, Any]:
         name=name,
         key_prefix=f"{full_key[:14]}...{full_key[-4:]}",
         key_hash=hash_key(full_key),
+        scopes=",".join(sorted(scopes or ["intercept"])),
+        expires_at=(
+            _now() + timedelta(days=expires_in_days)
+            if expires_in_days is not None
+            else None
+        ),
     )
     session.add(record)
     session.commit()
@@ -249,18 +283,37 @@ def create_api_key(session: Session, name: str) -> Dict[str, Any]:
 
 
 def revoke_api_key(session: Session, key_id: str) -> bool:
+    """Soft-revoke a key so its history stays attributable."""
     record = session.get(GatewayApiKey, key_id)
-    if record is None:
+    if record is None or record.revoked_at is not None:
         return False
-    session.delete(record)
+    record.revoked_at = _now()
+    record.enabled = False
+    session.add(record)
     session.commit()
     return True
 
 
+def set_api_key_enabled(session: Session, key_id: str, enabled: bool) -> Optional[Dict[str, Any]]:
+    """Enable or disable a key without revoking it permanently."""
+    record = session.get(GatewayApiKey, key_id)
+    if record is None or record.revoked_at is not None:
+        return None
+    record.enabled = enabled
+    session.add(record)
+    session.commit()
+    session.refresh(record)
+    return _key_to_dict(record)
+
+
 def verify_api_key_hash(session: Session, raw_key: str) -> Optional[GatewayApiKey]:
-    return session.exec(
+    """Return the stored key only when it is still usable."""
+    record = session.exec(
         select(GatewayApiKey).where(GatewayApiKey.key_hash == hash_key(raw_key))
     ).first()
+    if record is None or not record.is_active:
+        return None
+    return record
 
 
 def touch_api_key(

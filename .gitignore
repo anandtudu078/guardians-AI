@@ -5,6 +5,13 @@ node_modules/
 .env.local
 dist/
 build/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
 __pycache__/
 *.py[cod]
 .pytest_cache/

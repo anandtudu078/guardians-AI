@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Copy, Trash2, Check, CheckCircle2 } from 'lucide-react';
+import { Plus, Copy, Trash2, Check, CheckCircle2, Power } from 'lucide-react';
 import { guardiansFetch, guardiansSend } from '@/utils/guardiansApi';
 
 interface ApiKeysTabProps {
@@ -15,11 +15,16 @@ interface ApiKeyRecord {
   created_at: string;
   last_used?: string;
   secret_key?: string;
+  scopes?: string[];
+  expires_at?: string | null;
+  enabled?: boolean;
+  status?: string;
 }
 
 export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
   const [newKeyNameInput, setNewKeyNameInput] = useState('');
+  const [newKeyExpiryDays, setNewKeyExpiryDays] = useState('');
   const [showCreateKeyModal, setShowCreateKeyModal] = useState(false);
   const [newlyGeneratedKey, setNewlyGeneratedKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
@@ -48,7 +53,13 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
     setLoading(true);
     setErrorMsg('');
     try {
-      const res = await guardiansSend('/v1/keys', 'POST', { name: newKeyNameInput.trim() });
+      const res = await guardiansSend('/v1/keys', 'POST', {
+        name: newKeyNameInput.trim(),
+        scopes: ['intercept'],
+        ...(newKeyExpiryDays.trim()
+          ? { expires_in_days: Number(newKeyExpiryDays) }
+          : {}),
+      });
 
       if (!res.ok) throw new Error(`Failed to generate key (HTTP ${res.status})`);
       const created = await res.json();
@@ -64,11 +75,26 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
     }
   };
 
+  const handleToggleApiKey = async (key: ApiKeyRecord) => {
+    try {
+      const res = await guardiansSend(`/v1/keys/${key.id}`, 'PATCH', {
+        enabled: !(key.enabled ?? true),
+      });
+      if (!res.ok) throw new Error(`Failed to update key (HTTP ${res.status})`);
+      const updated = await res.json();
+      setApiKeys((prev) => prev.map((item) => (item.id === key.id ? updated : item)));
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to update key');
+    }
+  };
+
   const handleDeleteApiKey = async (id: string) => {
     try {
       const res = await guardiansSend(`/v1/keys/${id}`, 'DELETE');
       if (!res.ok) throw new Error(`Failed to revoke key (HTTP ${res.status})`);
-      setApiKeys((prev) => prev.filter((k) => k.id !== id));
+      setApiKeys((prev) =>
+        prev.map((k) => (k.id === id ? { ...k, status: 'revoked', enabled: false } : k)),
+      );
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to revoke key');
     }
@@ -156,6 +182,19 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
                     : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
                 }`}
               />
+              <input
+                type="number"
+                min={1}
+                value={newKeyExpiryDays}
+                onChange={(e) => setNewKeyExpiryDays(e.target.value)}
+                placeholder="Expires in days (optional)"
+                aria-label="Expiry in days"
+                className={`w-48 border rounded-xl px-4 py-2 text-sm focus:outline-none ${
+                  isDark
+                    ? 'bg-black border-neutral-800 text-white placeholder-neutral-600 focus:border-neutral-600'
+                    : 'bg-white border-slate-300 text-slate-900 placeholder-slate-400 focus:border-slate-500'
+                }`}
+              />
               <button
                 type="submit"
                 disabled={loading}
@@ -186,7 +225,9 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
               >
                 <th className="p-4">Key Name</th>
                 <th className="p-4">Token Prefix</th>
-                <th className="p-4">Created Date</th>
+                <th className="p-4">Scopes</th>
+                <th className="p-4">Status</th>
+                <th className="p-4">Expires</th>
                 <th className="p-4">Last Used</th>
                 <th className="p-4 text-right">Actions</th>
               </tr>
@@ -194,7 +235,7 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
             <tbody className={`divide-y text-sm ${isDark ? 'divide-neutral-900 text-slate-300' : 'divide-slate-100 text-slate-700'}`}>
               {apiKeys.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="p-8 text-center opacity-60 text-xs">
+                  <td colSpan={7} className="p-8 text-center opacity-60 text-xs">
                     No API keys generated yet. Click &quot;Generate API Key&quot; to create your first token.
                   </td>
                 </tr>
@@ -203,9 +244,33 @@ export default function ApiKeysTab({ isDark }: ApiKeysTabProps) {
                   <tr key={key.id} className={isDark ? 'hover:bg-neutral-900/50' : 'hover:bg-slate-50'}>
                     <td className="p-4 font-medium">{key.name}</td>
                     <td className="p-4 font-mono text-xs text-indigo-400">{key.key_prefix}</td>
-                    <td className="p-4 opacity-70 text-xs">{new Date(key.created_at).toLocaleDateString()}</td>
+                    <td className="p-4 opacity-70 text-xs">{(key.scopes || ['intercept']).join(', ')}</td>
+                    <td className="p-4">
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded border uppercase ${
+                          key.status === 'active' || key.status === undefined
+                            ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30'
+                            : key.status === 'disabled'
+                            ? 'bg-amber-500/10 text-amber-500 border-amber-500/30'
+                            : 'bg-red-500/10 text-red-500 border-red-500/30'
+                        }`}
+                      >
+                        {key.status || 'active'}
+                      </span>
+                    </td>
+                    <td className="p-4 opacity-70 text-xs">
+                      {key.expires_at ? new Date(key.expires_at).toLocaleDateString() : 'Never'}
+                    </td>
                     <td className="p-4 opacity-70 text-xs">{key.last_used}</td>
                     <td className="p-4 text-right">
+                      <button
+                        onClick={() => handleToggleApiKey(key)}
+                        disabled={key.status === 'revoked'}
+                        className="p-1.5 rounded-lg text-amber-400 hover:bg-amber-950/50 disabled:opacity-30 transition-colors"
+                        title={key.enabled === false ? 'Enable Key' : 'Disable Key'}
+                      >
+                        <Power className="w-4 h-4" />
+                      </button>
                       <button
                         onClick={() => handleDeleteApiKey(key.id)}
                         className="p-1.5 rounded-lg text-red-400 hover:bg-red-950/50 transition-colors"

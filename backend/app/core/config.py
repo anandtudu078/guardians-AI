@@ -32,8 +32,21 @@ class Settings(BaseSettings):
     # Per-caller interception limit per minute; 0 disables rate limiting
     RATE_LIMIT_PER_MINUTE: int = 120
 
+    # Where the rate-limit counters live. "memory" is per-process and therefore
+    # multiplies the effective limit by the replica count; "database" shares the
+    # Postgres/SQLite counter table; "edge" means a gateway/CDN enforces it.
+    RATE_LIMIT_BACKEND: str = "memory"
+
     # How long the alert webhook delivery may block its worker thread
     ALERT_WEBHOOK_TIMEOUT_SECONDS: float = 5.0
+
+    # Optional shared secret; when set, deliveries carry an HMAC-SHA256
+    # signature over "<timestamp>.<body>" so the receiver can verify them.
+    ALERT_WEBHOOK_SECRET: str = ""
+
+    # Retry transient webhook failures (network, 429, 5xx) with backoff
+    ALERT_WEBHOOK_MAX_ATTEMPTS: int = 3
+    ALERT_WEBHOOK_RETRY_DELAY_SECONDS: float = 0.5
 
     # Delete audit rows older than the console's retention_days on a timer
     RETENTION_SWEEP_ENABLED: bool = True
@@ -55,7 +68,19 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _enforce_production_hardening(self) -> "Settings":
         """Fail closed instead of silently running an open gateway in production."""
+        backend = self.RATE_LIMIT_BACKEND.strip().lower()
+        if backend not in {"memory", "database", "edge"}:
+            raise ValueError(
+                "RATE_LIMIT_BACKEND must be one of memory, database, or edge."
+            )
+        self.RATE_LIMIT_BACKEND = backend
+
         if self.ENVIRONMENT.lower() in {"production", "prod"}:
+            if backend == "memory":
+                raise ValueError(
+                    "RATE_LIMIT_BACKEND must be 'database' or 'edge' in production; "
+                    "an in-process limiter lets every replica serve the full limit."
+                )
             if not self.REQUIRE_API_KEY:
                 raise ValueError(
                     "REQUIRE_API_KEY must be true in production; refusing to start "

@@ -92,6 +92,57 @@ def test_unknown_or_revoked_keys_do_not_verify(session):
     assert config_store.revoke_api_key(session, created["id"]) is False
 
 
+def test_keys_carry_scopes_and_an_optional_expiry(session):
+    created = config_store.create_api_key(
+        session, "scoped agent", scopes=["intercept"], expires_in_days=30
+    )
+
+    assert created["scopes"] == ["intercept"]
+    assert created["expires_at"] is not None
+    assert created["status"] == "active"
+    assert config_store.verify_api_key_hash(session, created["secret_key"]) is not None
+
+
+def test_unknown_scope_is_rejected(session):
+    with pytest.raises(ValueError, match="Unknown scopes"):
+        config_store.create_api_key(session, "bad", scopes=["admin"])
+
+
+def test_expired_keys_do_not_verify(session):
+    from datetime import datetime, timedelta, timezone
+
+    created = config_store.create_api_key(session, "expiring", expires_in_days=1)
+    stored = config_store.verify_api_key_hash(session, created["secret_key"])
+    stored.expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    session.add(stored)
+    session.commit()
+
+    assert config_store.verify_api_key_hash(session, created["secret_key"]) is None
+    assert config_store.list_api_keys(session)[0]["status"] == "expired"
+
+
+def test_keys_can_be_disabled_and_reenabled(session):
+    created = config_store.create_api_key(session, "toggle")
+
+    disabled = config_store.set_api_key_enabled(session, created["id"], False)
+    assert disabled["enabled"] is False
+    assert disabled["status"] == "disabled"
+    assert config_store.verify_api_key_hash(session, created["secret_key"]) is None
+
+    enabled = config_store.set_api_key_enabled(session, created["id"], True)
+    assert enabled["status"] == "active"
+    assert config_store.verify_api_key_hash(session, created["secret_key"]) is not None
+
+
+def test_revocation_is_soft_and_keeps_the_row(session):
+    created = config_store.create_api_key(session, "revoked")
+
+    assert config_store.revoke_api_key(session, created["id"]) is True
+    listed = config_store.list_api_keys(session)
+    assert listed[0]["status"] == "revoked"
+    assert listed[0]["revoked_at"] is not None
+
+
 def test_key_usage_timestamp_is_recorded(session):
     created = config_store.create_api_key(session, "agent")
     stored = config_store.verify_api_key_hash(session, created["secret_key"])
