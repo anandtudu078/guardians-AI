@@ -28,7 +28,7 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19",
     "@vitest/coverage-v8": "^5.1.2",
-    "eslint": "^9",
+    "eslint": "^10",
     "eslint-config-next": "16.4.6",
     "jsdom": "^29.1.1",
     "tailwindcss": "4.3.5",
