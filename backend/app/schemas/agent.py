@@ -29,8 +29,12 @@ class InterceptResponse(BaseModel):
     """
     Schema for the response returned by our safety engine.
     """
-    status: str = Field(..., description="Result status: 'auto_approved', 'paused_for_approval', or 'blocked'.")
-    risk_level: str = Field(..., description="Evaluated risk level: 'standard' or 'high'.")
+    status: str = Field(
+        ..., description="Result status: 'auto_approved' or 'sanitized_and_continued'."
+    )
+    risk_level: str = Field(
+        ..., description="Evaluated risk level: 'standard', 'high', or 'critical'."
+    )
     reason: str = Field(..., description="Explanation of why the action was permitted, paused, or blocked.")
     workflow_id: str
     action: str
@@ -39,6 +43,10 @@ class InterceptResponse(BaseModel):
         description="The rewritten parameters the agent should execute instead of its original input.",
     )
     latency_ms: float = Field(..., description="Time taken by the gateway to evaluate the rule in milliseconds.")
+    target_order: Optional[str] = Field(
+        default=None,
+        description="Order ID a refund or transfer action targets, when resolved.",
+    )
     execution: Optional[str] = Field(default=None, description="Details on state saving or execution routing.")
     forwarded_to: Optional[str] = Field(
         default=None,

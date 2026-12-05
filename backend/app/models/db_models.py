@@ -32,8 +32,8 @@ class ActionAuditLog(SQLModel, table=True):
     # Store complex JSON parameters and metadata cleanly using PostgreSQL JSON columns
     parameters: Dict[str, Any] = Field(default={}, sa_column=Column(JSON))
 
-    status: str = Field(description="'auto_approved', 'paused_for_approval', or 'blocked'")
-    risk_level: str = Field(description="'standard' or 'high'")
+    status: str = Field(description="'auto_approved' or 'sanitized_and_continued'")
+    risk_level: str = Field(description="'standard', 'high', or 'critical'")
     reason: str = Field(description="Explanation of the safety rule evaluation")
     latency_ms: float = Field(description="Evaluation latency in milliseconds")
 

@@ -61,6 +61,55 @@ def test_pii_card_is_redacted(engine):
     assert "4111" not in result["sanitized_parameters"]["card"]
 
 
+def test_pii_only_scrub_is_not_alerted(engine):
+    """A routine email redaction must not page anyone as a critical event."""
+    from app.services import alerting
+
+    result = engine.evaluate("send_email", {"to": "ops@example.org", "body": "hi"})
+
+    assert result["status"] == "sanitized_and_continued"
+    assert result["risk_level"] == "standard"
+    assert alerting.should_alert(result["risk_level"]) is False
+
+
+def test_non_card_numbers_are_not_redacted(engine):
+    """Regression: any 13-16 digit run used to become [REDACTED_CARD]."""
+    result = engine.evaluate(
+        "get_order_status",
+        {
+            "order_id": "1234567890123456",
+            "timestamp": "20240101120000",
+        },
+    )
+
+    assert result["sanitized_parameters"]["order_id"] == "1234567890123456"
+    assert result["sanitized_parameters"]["timestamp"] == "20240101120000"
+    assert result["status"] == "auto_approved"
+    assert result["risk_level"] == "standard"
+
+
+def test_luhn_invalid_card_like_run_is_left_alone(engine):
+    result = engine.evaluate("charge_card", {"note": "reference 4111 1111 1111 1112"})
+
+    assert "reference 4111 1111 1111 1112" == result["sanitized_parameters"]["note"]
+
+
+def test_deeply_nested_payload_is_capped_instead_of_raising(engine):
+    """Regression: a deep payload raised RecursionError and surfaced as 500."""
+    parameters = {}
+    cursor = parameters
+    for _ in range(2000):
+        cursor["nested"] = {}
+        cursor = cursor["nested"]
+
+    result = engine.evaluate("get_order_status", parameters)
+
+    assert result["status"] == "sanitized_and_continued"
+    assert "safe depth limit" in result["reason"]
+    assert result["mission_continuity"] is True
+    assert "[DEPTH_LIMIT_EXCEEDED]" in str(result["sanitized_parameters"])
+
+
 def test_refund_above_threshold_is_capped(engine):
     result = engine.evaluate(
         "issue_refund",
