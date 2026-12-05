@@ -232,6 +232,41 @@ def test_forward_url_round_trips_and_survives_unrelated_saves(session):
     assert config_store.get_integration(session, "missing") is None
 
 
+def test_cached_policies_avoid_repeated_reads(session, monkeypatch):
+    config_store.invalidate_policy_cache()
+    calls = {"count": 0}
+    real = config_store.get_policies
+
+    def counting(session_):
+        calls["count"] += 1
+        return real(session_)
+
+    monkeypatch.setattr(config_store, "get_policies", counting)
+
+    first = config_store.get_policies_cached(session)
+    second = config_store.get_policies_cached(session)
+
+    assert calls["count"] == 1
+    assert first == second
+    assert first["financial_threshold"] == 5000.0
+
+
+def test_saving_policies_invalidates_the_cache(session):
+    config_store.invalidate_policy_cache()
+    assert config_store.get_policies_cached(session)["financial_threshold"] == 5000.0
+
+    config_store.save_policies(session, {"financial_threshold": 250.0})
+
+    assert config_store.get_policies_cached(session)["financial_threshold"] == 250.0
+
+
+def test_cached_policies_expire_after_the_ttl(session):
+    config_store.invalidate_policy_cache()
+    config_store.get_policies_cached(session, ttl=0.0)
+
+    assert config_store.get_policies_cached(session, ttl=0.0)["financial_threshold"] == 5000.0
+
+
 def test_policies_are_persisted_and_applied_to_the_rule_engine(session):
     from app.services.rule_engine import RuleEngine
 

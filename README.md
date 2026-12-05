@@ -169,13 +169,16 @@ The rewritten snapshot is returned in `sanitized_parameters` and persisted on th
 | Threat | Rewrite |
 | --- | --- |
 | Jailbreak / SQL directive in a string | `[NEUTRALIZED_DIRECTIVE]` |
-| Credit card number | `[REDACTED_CARD]` |
+| Credit card number (Luhn-valid, 13–19 digits) | `[REDACTED_CARD]` |
 | Email address | `[REDACTED_EMAIL]` |
 | Phone number | `[REDACTED_PHONE]` |
 | Refund or transfer above the policy cap | `amount` clamped to threshold, original preserved in `original_requested_amount` |
 | `delete` / `bulk_user_delete` action | `dry_run: true` and `soft_delete_only: true` injected |
+| Nesting deeper than 32 levels | Deeper values replaced with `[DEPTH_LIMIT_EXCEEDED]` and a mitigation is recorded |
 
-Sanitization is recursive: nested objects and arrays are walked, so payloads such as `{"items": [{"note": "..."}]}` are cleaned at every depth. The caller's original `parameters` object is never mutated.
+Card redaction requires a Luhn-valid number, so order IDs and timestamps made of 13–16 digits are left intact.
+
+Sanitization is recursive: nested objects and arrays are walked, so payloads such as `{"items": [{"note": "..."}]}` are cleaned at every depth. Recursion stops at 32 levels so a hostile payload cannot exhaust the interpreter's stack. The caller's original `parameters` object is never mutated.
 
 ---
 
@@ -510,12 +513,13 @@ curl -X POST "http://127.0.0.1:8000/v1/intercept/" \
 | Field | Type | Notes |
 | --- | --- | --- |
 | `status` | string | `auto_approved` or `sanitized_and_continued`. |
-| `risk_level` | string | `standard`, `high`, or `critical`, depending on which rules fired. |
+| `risk_level` | string | Derived from the strongest mitigation: `critical` for a neutralized injection or a destructive downgrade, `high` for a capped refund/transfer, and `standard` otherwise. A routine PII scrub stays `standard` (it is still reported in `reason` and persisted). |
 | `reason` | string | Pipe-separated list of mitigations, or the pass reason. |
 | `workflow_id` | string | Echo of the request's workflow ID. |
 | `action` | string | Echo of `proposed_action`. |
 | `sanitized_parameters` | object | The rewritten parameters the agent should execute. Also persisted on the audit row. |
 | `latency_ms` | number | Measured in-process rule-engine time, three-decimal precision. Excludes the audit insert, alert delivery, and any forward request, so it understates end-to-end request time. |
+| `target_order` | string \| null | Order ID a refund/transfer action targets, when one was in the payload. |
 | `execution` | string | Human-readable outcome hint for the agent runtime. |
 | `forwarded_to` | string \| null | Set only when forward mode executed the sanitized payload against a connector. |
 
@@ -630,11 +634,11 @@ CORS is controlled by `CORS_ORIGINS` and defaults to `http://localhost:3000,http
 - **Audit trail** — `action_audit_logs` stores workflow ID, proposed action, the *sanitized* parameter snapshot, status, risk level, reason, measured latency, a timezone-aware UTC timestamp, and `api_key_id`. Rows are append-only from the application's perspective. Two composite indexes support the console's queries: `(api_key_id, created_at)` and `(workflow_id, created_at)`.
 - **Schema migrations** — startup runs `create_all` (so a fresh database has every table) and then `alembic upgrade head`. The baseline revision is idempotent, so adopting Alembic against a database created by the old SQL runner applies cleanly and records its revision; each later revision runs exactly once. Downgrades exist for additive changes.
 - **Retention** — the console's `retention_days` setting is enforced. A sweep runs at startup and then every `RETENTION_SWEEP_INTERVAL_MINUTES`, deleting audit rows older than the window. Malformed values fall back to `90` days rather than disabling the sweep.
-- **Alerting** — `high` and `critical` outcomes are POSTed to the settings `webhook_url`. Delivery happens off the request thread, carries no interception parameters, and never fails the agent's request. Transient failures are retried with exponential backoff, and configuring `ALERT_WEBHOOK_SECRET` adds an HMAC-SHA256 signature plus timestamp so the receiver can verify origin and freshness.
+- **Alerting** — `high` and `critical` outcomes are POSTed to the settings `webhook_url`. A routine PII scrub stays `standard`, so it is audited but does not page anyone; only a neutralized injection, a destructive downgrade, or a capped amount alerts. Delivery happens off the request thread, carries no interception parameters, and never fails the agent's request. Transient failures are retried with exponential backoff, and configuring `ALERT_WEBHOOK_SECRET` adds an HMAC-SHA256 signature plus timestamp so the receiver can verify origin and freshness.
 - **Forward mode** — off by default. When enabled, an agent that names an active connector via `agent_metadata.integration_id` causes the gateway to POST the *sanitized* payload to that connector's `forward_url`. Three guards apply: the feature flag, the `FORWARD_ALLOWED_HOSTS` allowlist, and HTTPS for any non-loopback destination. Refusals are logged and skipped, never raised.
 - **Key attribution** — `api_key_id` is derived from the presented agent key. When the key lookup yields a record ID it is stored directly; otherwise the gateway writes a deterministic `prefix_sha256` fingerprint. A rejected key never reaches the audit insert.
 - **Key storage** — raw keys are never stored. The `gateway_api_keys` table holds an ID, name, display prefix, SHA-256 hash, scopes, optional expiry, enabled/revoked timestamps, creation time, and last-used timestamp. Last use is refreshed on every verified interception. Revocation is soft so an old audit row still attributes to a named key; a disabled, expired, or revoked key is rejected immediately.
-- **Policy persistence** — policies live in the single-row `security_policies` table. The engine keeps an in-memory copy for the hot path and refreshes it from the table on every interception, so an update applies to all gateway replicas immediately.
+- **Policy persistence** — policies live in the single-row `security_policies` table. The engine keeps an in-memory copy for the hot path and caches the table read for 5 seconds, so an update applies in-process immediately and on every other replica within that window. This keeps a database round trip off every interception.
 - **Console configuration** — settings (`gateway_settings`), integrations (`integration_targets`), API keys, and policies are database rows, not files. First startup seeds a default workspace, the four sample integrations, and default policies; the seed never overwrites existing rows. This is safe on serverless and ephemeral filesystems, where a file-backed store would silently reset on each deploy.
 - **Operator audit trail** — `control_plane_audit_logs` records every privileged mutation (policy update, key create/update/revoke, connector change, settings change) with actor, target, and a small detail object. The console shows the latest entries in Settings; the raw list is available at `GET /v1/audit/control-plane`.
 - **Metrics** — `GET /metrics` exposes Prometheus counters for interceptions by decision/risk, audit-write failures, rate-limited calls, forwards, and engine latency totals. It carries counts only, never payload data.

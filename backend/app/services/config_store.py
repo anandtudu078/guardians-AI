@@ -9,6 +9,8 @@ now lives in Postgres/SQLite through SQLModel.
 
 import hashlib
 import secrets
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -30,6 +32,15 @@ DEFAULT_SETTINGS: Dict[str, str] = {
     "webhook_url": "",
     "retention_days": "90",
 }
+
+# Policies drive the hot interception path, where a database round trip per
+# request would dominate the advertised sub-millisecond engine time. Cache the
+# single policy row for a short TTL. The cache is process-local, so an update is
+# also invalidated in-process; other replicas pick it up within the TTL.
+POLICY_CACHE_TTL_SECONDS = 5.0
+
+_policy_cache: Optional[tuple[float, Dict[str, Any]]] = None
+_policy_cache_lock = threading.Lock()
 
 DEFAULT_POLICIES: Dict[str, Any] = {
     "prompt_injection_guard": True,
@@ -96,6 +107,8 @@ def seed_defaults(session: Session) -> None:
         for item in DEFAULT_INTEGRATIONS:
             session.add(IntegrationTarget(**item))
     session.commit()
+    # A fresh database may not match whatever an earlier read cached.
+    invalidate_policy_cache()
 
 
 # --------------------------------------------------------------------------- #
@@ -352,6 +365,34 @@ def get_policies(session: Session) -> Dict[str, Any]:
     }
 
 
+def invalidate_policy_cache() -> None:
+    """Drop the cached policy row so the next read hits the database."""
+    global _policy_cache
+    with _policy_cache_lock:
+        _policy_cache = None
+
+
+def get_policies_cached(
+    session: Session, *, ttl: float = POLICY_CACHE_TTL_SECONDS
+) -> Dict[str, Any]:
+    """Return the policy row, reusing a recent read inside the TTL.
+
+    The read happens outside the lock so a slow database does not serialize
+    concurrent callers. A failed read propagates and leaves the cache untouched.
+    """
+    global _policy_cache
+    now = time.monotonic()
+    with _policy_cache_lock:
+        cached = _policy_cache
+        if cached is not None and now - cached[0] < ttl:
+            return dict(cached[1])
+
+    policies = get_policies(session)
+    with _policy_cache_lock:
+        _policy_cache = (now, dict(policies))
+    return dict(policies)
+
+
 def save_policies(session: Session, data: Dict[str, Any]) -> Dict[str, Any]:
     record = session.get(SecurityPolicy, 1)
     if record is None:
@@ -368,4 +409,5 @@ def save_policies(session: Session, data: Dict[str, Any]) -> Dict[str, Any]:
     record.updated_at = _now()
     session.add(record)
     session.commit()
+    invalidate_policy_cache()
     return get_policies(session)

@@ -184,7 +184,7 @@ async def intercept_agent_action(
         # the latest admin configuration. Best-effort: the audit insert below
         # already requires a working database.
         try:
-            rule_engine.apply_policies(config_store.get_policies(db))
+            rule_engine.apply_policies(config_store.get_policies_cached(db))
         except Exception as exc:
             logger.warning(
                 "Could not refresh security policies from the database: %s", exc
@@ -250,6 +250,7 @@ async def intercept_agent_action(
             action=payload.proposed_action,
             sanitized_parameters=sanitized_params,
             latency_ms=result["latency_ms"],
+            target_order=result.get("target_order"),
             execution=execution_detail,
             forwarded_to=forwarded_to,
         )
