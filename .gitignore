@@ -15,3 +15,4 @@ frontend/test-results/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+backend/.healthcheck.db
