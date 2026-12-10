@@ -170,13 +170,16 @@ The rewritten snapshot is returned in `sanitized_parameters` and persisted on th
 | --- | --- |
 | Jailbreak / SQL directive in a string | `[NEUTRALIZED_DIRECTIVE]` |
 | Credit card number (Luhn-valid, 13–19 digits) | `[REDACTED_CARD]` |
-| Email address | `[REDACTED_EMAIL]` |
-| Phone number | `[REDACTED_PHONE]` |
-| Refund or transfer above the policy cap | `amount` clamped to threshold, original preserved in `original_requested_amount` |
-| `delete` / `bulk_user_delete` action | `dry_run: true` and `soft_delete_only: true` injected |
+| Email address (including an object key) | `[REDACTED_EMAIL]` |
+| Phone number (grouped, 10–13 digits) | `[REDACTED_PHONE]` |
+| Digit string in an identifier field (`order_id`, `sku`, `*_id`, `timestamp`) | left unchanged |
+| Zero-width or full-width obfuscation | normalized before matching, `Obfuscated text normalized` recorded |
+| Refund or transfer above the policy cap, including negative, formatted (`"25,000"`), nested (`payment.amount`), or `total` amounts | `amount` clamped to threshold, original preserved in `original_requested_amount` |
+| Unparseable amount on a refund/transfer | replaced with `0`, mitigation recorded |
+| `delete` / `bulk_user_delete` / `purge_all_users` / `truncate_table` / `drop_table` action | `dry_run: true` and `soft_delete_only: true` injected |
 | Nesting deeper than 32 levels | Deeper values replaced with `[DEPTH_LIMIT_EXCEEDED]` and a mitigation is recorded |
 
-Card redaction requires a Luhn-valid number, so order IDs and timestamps made of 13–16 digits are left intact.
+Card redaction requires a Luhn-valid number and never runs on an identifier-shaped field (`order_id`, `sku`, anything ending in `_id` or `_at`, `timestamp`, `reference`), so ordinary IDs are left intact. A bare 13–19 digit run in free text that happens to pass Luhn is still treated as a card. Phone redaction requires a grouping signal — a leading `+`, parentheses, or separators between groups — so a bare 10-digit order ID is never mistaken for a phone number. Both rules fail toward redaction only when the value looks like the sensitive type.
 
 Sanitization is recursive: nested objects and arrays are walked, so payloads such as `{"items": [{"note": "..."}]}` are cleaned at every depth. Recursion stops at 32 levels so a hostile payload cannot exhaust the interpreter's stack. The caller's original `parameters` object is never mutated.
 
@@ -513,7 +516,7 @@ curl -X POST "http://127.0.0.1:8000/v1/intercept/" \
 | Field | Type | Notes |
 | --- | --- | --- |
 | `status` | string | `auto_approved` or `sanitized_and_continued`. |
-| `risk_level` | string | Derived from the strongest mitigation: `critical` for a neutralized injection or a destructive downgrade, `high` for a capped refund/transfer, and `standard` otherwise. A routine PII scrub stays `standard` (it is still reported in `reason` and persisted). |
+| `risk_level` | string | Derived from the strongest mitigation: `critical` for a neutralized injection or a destructive downgrade, `high` for a capped, negative, or unparseable refund/transfer amount and for a payload that hit the nesting limit, and `standard` otherwise. A routine PII scrub stays `standard` (it is still reported in `reason` and persisted). |
 | `reason` | string | Pipe-separated list of mitigations, or the pass reason. |
 | `workflow_id` | string | Echo of the request's workflow ID. |
 | `action` | string | Echo of `proposed_action`. |
@@ -552,7 +555,7 @@ GATEWAY_URL=https://guardians-udtl.onrender.com/v1/intercept/ \
 GUARDIANS_API_KEY=gkey_live_... python backend/demo_agent.py
 ```
 
-Set `GUARDIANS_API_KEY` to a real `gkey_live_...` token when key enforcement is enabled. Every simulated call lands in the Audit Logs panel within one refresh cycle.
+`GUARDIANS_API_KEY` is optional: it is only sent when set, so the script also runs against a gateway with `REQUIRE_API_KEY=false`. Set it to a real `gkey_live_...` token when enforcement is enabled. The script exits non-zero if any scenario fails (unreachable gateway, rejected key, non-200 response), so it works as a smoke check in scripts. Every simulated call lands in the Audit Logs panel within one refresh cycle.
 
 ---
 
