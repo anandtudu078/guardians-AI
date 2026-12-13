@@ -146,3 +146,36 @@ def test_export_returns_csv_with_the_filtered_rows(session):
     assert len(rows) == 2  # header + one matching row
     assert rows[1][2] == "wf-beta"
     assert "attachment" in response.headers["Content-Disposition"]
+
+
+def test_export_neutralizes_spreadsheet_formulas(session):
+    """Caller-controlled cells must not execute as formulas when opened.
+
+    ``workflow_id`` comes straight from the agent request, so an export opened
+    in Excel or Sheets could otherwise run a ``=HYPERLINK`` or DDE payload.
+    """
+    session.add(
+        ActionAuditLog(
+            api_key_id="key_formula",
+            workflow_id='=HYPERLINK("http://example.test","click")',
+            proposed_action="@SUM(1+1)",
+            parameters={"amount": 1},
+            status="sanitized_and_continued",
+            risk_level="standard",
+            reason="-2+3",
+            latency_ms=0.01,
+        )
+    )
+    session.commit()
+
+    response = asyncio.run(
+        intercept_endpoint.export_audit_logs(api_key_id="key_formula", db=session)
+    )
+    rows = list(csv.reader(io.StringIO(response.body.decode("utf-8"))))
+
+    assert len(rows) == 2
+    assert rows[1][2] == "'=HYPERLINK(\"http://example.test\",\"click\")"
+    assert rows[1][3] == "'@SUM(1+1)"
+    assert rows[1][6] == "'-2+3"
+    # The JSON snapshot is data, not a formula cell.
+    assert rows[1][9].startswith("{")
