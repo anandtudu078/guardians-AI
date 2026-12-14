@@ -12,6 +12,7 @@ from app.api.v1 import api_keys, control_plane_audit, integrations, policies
 from app.api.v1 import settings as settings_router
 from app.api.v1.endpoints import intercept
 from app.core import metrics
+from app.core.body_limit import BodySizeLimitMiddleware
 from app.core.config import settings
 from app.core.database import engine, init_db  # Import our database initializer
 from app.core.logging import configure_logging, request_id_ctx
@@ -64,6 +65,10 @@ async def attach_request_id(request: Request, call_next):
     finally:
         request_id_ctx.reset(token)
 
+
+# Registered before CORS so that CORS stays the outermost layer: a browser
+# receiving the 413 can still read it.
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=settings.MAX_REQUEST_BODY_BYTES)
 
 CORS_ORIGINS = [
     origin.strip() for origin in settings.CORS_ORIGINS.split(",") if origin.strip()

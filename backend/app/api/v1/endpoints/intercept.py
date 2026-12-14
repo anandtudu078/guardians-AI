@@ -309,6 +309,20 @@ def _filtered(statement, conditions: List[Any]):
     return statement.where(*conditions) if conditions else statement
 
 
+# Spreadsheet applications evaluate a cell that starts with one of these
+# characters as a formula. Audit rows carry caller-controlled values
+# (``workflow_id``, ``proposed_action``, ``reason``), so an export opened in
+# Excel or Sheets could run ``=HYPERLINK(...)`` or a DDE payload.
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value: Any) -> Any:
+    """Neutralize a value that a spreadsheet would treat as a formula."""
+    if isinstance(value, str) and value.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 @router.get(
     "/audit-logs",
     response_model=List[ActionAuditLog],
@@ -509,13 +523,15 @@ async def export_audit_logs(
             [
                 row.id,
                 row.created_at.isoformat() if row.created_at else "",
-                row.workflow_id,
-                row.proposed_action,
-                row.status,
-                row.risk_level,
-                row.reason,
+                _csv_safe(row.workflow_id),
+                _csv_safe(row.proposed_action),
+                _csv_safe(row.status),
+                _csv_safe(row.risk_level),
+                _csv_safe(row.reason),
                 row.latency_ms,
-                row.api_key_id or "",
+                _csv_safe(row.api_key_id or ""),
+                # JSON always starts with '{', so it cannot begin a formula;
+                # nested strings are data, not spreadsheet formulas.
                 json.dumps(row.parameters or {}, sort_keys=True),
             ]
         )

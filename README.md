@@ -366,6 +366,7 @@ CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 | `ENVIRONMENT` | no | `development` by default. `production` switches to JSON logs and refuses to start without `REQUIRE_API_KEY=true` and a real `GATEWAY_API_KEY`. |
 | `AUDIT_FAIL_CLOSED` | no | `false` by default: if the audit row cannot be written, the sanitized decision is still returned so the agent keeps running. Set `true` when compliance requires the call to fail instead. |
 | `RATE_LIMIT_PER_MINUTE` | no | Per-caller interception limit per minute, keyed by API key or client address. Defaults to `120`; `0` disables it. |
+| `MAX_REQUEST_BODY_BYTES` | no | Largest accepted HTTP request body. Defaults to `262144` (256 KB); `0` disables the guard. Oversized bodies get `413` before the rule engine runs. |
 | `RATE_LIMIT_BACKEND` | no | `memory` (per-process, default), `database` (one shared counter row per caller/minute, correct across replicas), or `edge` (an upstream gateway enforces it). Production refuses to start with `memory`. |
 | `ALERT_WEBHOOK_TIMEOUT_SECONDS` | no | How long a webhook delivery may block its worker thread. Defaults to `5`. |
 | `ALERT_WEBHOOK_SECRET` | no | When set, alerts carry `X-Guardians-Signature` (HMAC-SHA256 over `<timestamp>.<body>`) and `X-Guardians-Timestamp`. |

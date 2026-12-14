@@ -32,6 +32,11 @@ class Settings(BaseSettings):
     # Per-caller interception limit per minute; 0 disables rate limiting
     RATE_LIMIT_PER_MINUTE: int = 120
 
+    # Maximum HTTP request body in bytes; 0 disables the guard. Rate limiting
+    # caps request count, so without this a single oversized payload can still
+    # exhaust memory or the audit table.
+    MAX_REQUEST_BODY_BYTES: int = 262_144
+
     # Where the rate-limit counters live. "memory" is per-process and therefore
     # multiplies the effective limit by the replica count; "database" shares the
     # Postgres/SQLite counter table; "edge" means a gateway/CDN enforces it.
