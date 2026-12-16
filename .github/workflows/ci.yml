@@ -65,6 +65,7 @@ jobs:
           # from the hosting provider; these placeholders only satisfy the SDK.
           NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
           NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          NEXT_PUBLIC_ALLOW_SIGNUPS: 'true'
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
         env:
