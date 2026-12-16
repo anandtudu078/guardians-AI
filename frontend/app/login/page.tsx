@@ -5,6 +5,10 @@ import { supabase } from '@/utils/supabaseClient';
 import { Shield, Lock, Mail, ArrowRight, Loader2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 
+// Sign-up is hidden unless explicitly enabled, so an allowlist-only workspace
+// cannot be joined through the public form.
+const ALLOW_SIGNUPS = process.env.NEXT_PUBLIC_ALLOW_SIGNUPS === 'true';
+
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -20,6 +24,9 @@ export default function LoginPage() {
 
     try {
       if (isSignUp) {
+        if (!ALLOW_SIGNUPS) {
+          throw new Error('Sign-up is disabled. Ask an operator to create your account.');
+        }
         const { error } = await supabase.auth.signUp({ email, password });
         if (error) throw error;
         alert('Check your email for the confirmation link!');
@@ -99,15 +106,17 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <div className="mt-6 text-center text-xs text-neutral-400">
-          {isSignUp ? 'Already have an account?' : "Don't have an account yet?"}{' '}
-          <button
-            onClick={() => setIsSignUp(!isSignUp)}
-            className="text-white font-medium hover:underline focus:outline-none ml-1"
-          >
-            {isSignUp ? 'Sign In' : 'Sign Up'}
-          </button>
-        </div>
+        {ALLOW_SIGNUPS && (
+          <div className="mt-6 text-center text-xs text-neutral-400">
+            {isSignUp ? 'Already have an account?' : "Don't have an account yet?"}{' '}
+            <button
+              onClick={() => setIsSignUp(!isSignUp)}
+              className="text-white font-medium hover:underline focus:outline-none ml-1"
+            >
+              {isSignUp ? 'Sign In' : 'Sign Up'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

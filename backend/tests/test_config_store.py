@@ -267,6 +267,40 @@ def test_cached_policies_expire_after_the_ttl(session):
     assert config_store.get_policies_cached(session, ttl=0.0)["financial_threshold"] == 5000.0
 
 
+def test_policy_threshold_must_be_non_negative_and_finite(session):
+    import math
+
+    with pytest.raises(ValueError, match="financial_threshold"):
+        config_store.save_policies(session, {"financial_threshold": -1})
+    with pytest.raises(ValueError, match="financial_threshold"):
+        config_store.save_policies(session, {"financial_threshold": math.nan})
+    with pytest.raises(ValueError, match="financial_threshold"):
+        config_store.save_policies(session, {"financial_threshold": math.inf})
+
+    assert config_store.get_policies(session)["financial_threshold"] == 5000.0
+
+
+def test_settings_reject_non_http_webhook_urls():
+    from app.api.v1.settings import SettingsUpdateRequest
+    from pydantic import ValidationError
+
+    base = {
+        "org_name": "Acme",
+        "cluster_region": "eu-west-1",
+        "retention_days": "90",
+    }
+
+    for bad_url in ("ftp://hooks.example.com/x", "not a url", "javascript:alert(1)"):
+        with pytest.raises(ValidationError):
+            SettingsUpdateRequest(**base, webhook_url=bad_url)
+
+    assert SettingsUpdateRequest(**base, webhook_url="").webhook_url == ""
+    cleaned = SettingsUpdateRequest(
+        **base, webhook_url="  https://hooks.slack.com/services/AAA  "
+    )
+    assert cleaned.webhook_url == "https://hooks.slack.com/services/AAA"
+
+
 def test_policies_are_persisted_and_applied_to_the_rule_engine(session):
     from app.services.rule_engine import RuleEngine
 

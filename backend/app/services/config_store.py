@@ -8,6 +8,7 @@ now lives in Postgres/SQLite through SQLModel.
 """
 
 import hashlib
+import math
 import secrets
 import threading
 import time
@@ -403,7 +404,10 @@ def save_policies(session: Session, data: Dict[str, Any]) -> Dict[str, Any]:
     if "destructive_blocker" in data:
         record.destructive_blocker = bool(data["destructive_blocker"])
     if "financial_threshold" in data:
-        record.financial_threshold = float(data["financial_threshold"])
+        threshold = float(data["financial_threshold"])
+        if not math.isfinite(threshold) or threshold < 0:
+            raise ValueError("financial_threshold must be a non-negative finite number")
+        record.financial_threshold = threshold
     if "pii_sanitization" in data:
         record.pii_sanitization = bool(data["pii_sanitization"])
     record.updated_at = _now()
