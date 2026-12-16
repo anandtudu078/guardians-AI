@@ -220,6 +220,37 @@ describe('guardians proxy authorization', () => {
     expect(await res.json()).toMatchObject({ detail: expect.stringContaining('unreachable') });
   });
 
+  it('encodes path segments before forwarding to the gateway', async () => {
+    const fetchMock = installFetchMock();
+    const route = await loadRoute();
+
+    const res = await route.GET(
+      makeRequest({ token: 'valid', path: ['v1', 'keys', 'a/b'], trailingSlash: true }),
+      makeContext(['v1', 'keys', 'a/b']),
+    );
+
+    expect(res.status).toBe(200);
+    const { url } = upstreamCall(fetchMock);
+    expect(url).toBe('https://gateway.test/v1/keys/a%2Fb/');
+  });
+
+  it('rejects dot-segment paths instead of forwarding them', async () => {
+    const fetchMock = installFetchMock();
+    const route = await loadRoute();
+
+    const res = await route.GET(
+      makeRequest({ token: 'valid', path: ['v1', '..', 'keys'] }),
+      makeContext(['v1', '..', 'keys']),
+    );
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ detail: 'Invalid request path.' });
+    const gatewayCalls = fetchMock.mock.calls.filter(
+      ([input]) => !input.toString().includes('/auth/v1/user'),
+    );
+    expect(gatewayCalls).toHaveLength(0);
+  });
+
   it('preserves method, body, query string, and trailing slash', async () => {
     const fetchMock = installFetchMock({ upstreamStatus: 201, upstreamBody: '{"id":"shopify"}' });
     const route = await loadRoute();

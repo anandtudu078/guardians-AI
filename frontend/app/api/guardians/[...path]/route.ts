@@ -85,8 +85,17 @@ async function forward(
   }
 
   const { path } = await context.params;
+  if (path.some((segment) => segment === '..' || segment === '.')) {
+    return NextResponse.json(
+      { detail: 'Invalid request path.' },
+      { status: 400 },
+    );
+  }
   const trailingSlash = request.nextUrl.pathname.endsWith('/') ? '/' : '';
-  const target = `${API_BASE}/${path.join('/')}${trailingSlash}${request.nextUrl.search}`;
+  // Next.js hands us decoded segments; re-encode so a segment cannot add
+  // slashes or change the upstream path.
+  const encodedPath = path.map((segment) => encodeURIComponent(segment)).join('/');
+  const target = `${API_BASE}/${encodedPath}${trailingSlash}${request.nextUrl.search}`;
   const body = request.method === 'GET' || request.method === 'HEAD' ? undefined : await request.text();
 
   try {

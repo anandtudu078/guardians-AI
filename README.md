@@ -419,6 +419,7 @@ OPERATOR_EMAILS=you@company.com
 | `OPERATOR_EMAILS` | yes | Comma-separated allowlist of operator emails permitted to use the control plane. Empty means nobody is authorized. |
 | `OPERATOR_ROLE` | no | Supabase `app_metadata.role` that also grants access. Defaults to `operator`; `user_metadata` is deliberately ignored because users can edit it. |
 | `NEXT_PUBLIC_ERROR_REPORT_URL` | no | Optional JSON collector for console errors (Sentry tunnel, Logflare, or a custom endpoint). Unset means errors are logged to the browser console only. |
+| `NEXT_PUBLIC_ALLOW_SIGNUPS` | no | Set to `true` to show the sign-up form on `/login`. Defaults to off, so only accounts created by an operator can sign in. |
 
 Proxy target resolution: `GUARDIANS_API_URL` → `NEXT_PUBLIC_API_URL` → `http://127.0.0.1:8000`, with trailing slashes stripped.
 
@@ -437,7 +438,7 @@ python scripts/dev.py dev     # FastAPI :8000 + Next.js :3000
 python scripts/dev.py doctor  # env files, toolchain versions, DB reachability
 ```
 
-`make dev` and `make doctor` delegate to the same runner when `make` is installed. `npm run dev` still starts only the console.
+`make dev` and `make doctor` delegate to the same runner when `make` is installed. `npm run dev` inside `frontend/` starts only the console; the root `npm run dev` starts both services.
 
 - Control Room: `http://localhost:3000` (signed-out visitors are sent to `/welcome`)
 - Landing page & sandbox: `http://localhost:3000/welcome`

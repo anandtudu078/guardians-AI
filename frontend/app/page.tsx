@@ -26,12 +26,8 @@ export default function Dashboard() {
   const router = useRouter();
 
   // Lifted Integrations State
-  const [integrationsList, setIntegrationsList] = useState<Integration[]>([
-    { id: 'shopify', name: 'Shopify Storefront', type: 'E-commerce Agent', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/shopify' },
-    { id: 'gmail', name: 'Google Gmail', type: 'Communications Agent', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/gmail' },
-    { id: 'whatsapp', name: 'WhatsApp Cloud API', type: 'Messaging Agent', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/whatsapp' },
-    { id: 'webhook', name: 'Custom Generic Webhook', type: 'n8n / Make.com Node', active: false, endpoint: 'https://api.guardians.ai/v1/intercept/' },
-  ]);
+  // Filled by IntegrationsTab once it loads the connectors from the gateway.
+  const [integrationsList, setIntegrationsList] = useState<Integration[]>([]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);

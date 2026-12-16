@@ -130,6 +130,7 @@ export default function SecurityPoliciesTab({ isDark }: SecurityPoliciesTabProps
               <span className="text-xs text-neutral-500">$</span>
               <input
                 type="number"
+                min={0}
                 value={financialThreshold}
                 onChange={(e) => setFinancialThreshold(Number(e.target.value))}
                 className={`w-32 border rounded-lg px-3 py-1.5 text-sm focus:outline-none ${
