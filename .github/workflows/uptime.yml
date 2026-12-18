@@ -15,8 +15,8 @@ jobs:
         env:
           HEALTH_URL: https://guardians-udtl.onrender.com/health
         run: |
-          for attempt in 1 2 3; do
-            code=$(curl -s -o health.json -w '%{http_code}' -m 45 "$HEALTH_URL" || true)
+          for attempt in 1 2 3 4 5 6; do
+            code=$(curl -sS -o health.json -w '%{http_code}' -m 45 "$HEALTH_URL" || true)
             echo "attempt $attempt: HTTP $code"
             cat health.json 2>/dev/null || true
             echo
@@ -25,5 +25,5 @@ jobs:
             fi
             sleep 20
           done
-          echo "::error::Gateway health probe failed after 3 attempts"
+          echo "::error::Gateway health probe failed after 6 attempts"
           exit 1
