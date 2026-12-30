@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Python **3.12** (see `.python-version`; `backend/runtime.txt` pins the deploy runtime)
-- Node.js **20+** and npm
+- Node.js **22+** and npm
 - Docker (only for the PostgreSQL smoke test)
 - Optional: `make` — every task below also works directly through the Python runner
 
@@ -51,7 +51,7 @@ pooler host on port `6543`.
 2. `python scripts/dev.py test-pg` passes if you touched models or migrations.
 3. The PR template's test plan is filled in.
 
-CI runs the same commands on Python 3.12 and Node 20 against a real PostgreSQL service. `main` is
+CI runs the same commands on Python 3.12 and Node 22 against a real PostgreSQL service. `main` is
 protected: changes land through a pull request with the backend and frontend checks green.
 
 ## Commit style
